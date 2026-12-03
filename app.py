@@ -62,10 +62,20 @@ with st.expander("2. Consultar datos bajo demanda", expanded=True):
                 )
                 team = chpp.team()
                 st.write(f"**Equipo:** {team.name} (ID: `{team.id}`)")
-                st.write(f"**Región ID:** `{team.region_id}` | **Liga ID:** `{team.league_id}`")
-                if team.youth_team_id:
-                    youth = chpp.youth_team(team.youth_team_id)
+
+                region_name = getattr(getattr(team, "region", None), "name", "N/D")
+                region_id = getattr(getattr(team, "region", None), "id", "N/D")
+                league_name = getattr(getattr(team, "league", None), "name", "N/D")
+                league_id = getattr(getattr(team, "league", None), "id", "N/D")
+
+                st.write(f"**Región:** {region_name} (ID: `{region_id}`) | **Liga:** {league_name} (ID: `{league_id}`)")
+
+                youth_id = getattr(team, "youth_team_id", None) or getattr(getattr(team, "youth_team", None), "id", None)
+                if youth_id:
+                    youth = chpp.youth_team(youth_id)
                     st.write(f"**Academia juvenil:** {youth.name} (ID: `{youth.id}`)")
+                else:
+                    st.write("**Academia juvenil:** Sin academia activa.")
             except Exception as e:
                 st.error(f"Error al consultar datos: {e}")
     else:
