@@ -123,20 +123,24 @@ with tab1:
         try:
             youth_team = chpp.youth_team(youth_id)
             st.subheader(f"Academia: {youth_team.name} (ID: {youth_team.id})")
-            players = getattr(youth_team, "players", None) or []
+            raw_players = getattr(youth_team, "players", None)
+            players = raw_players() if callable(raw_players) else (raw_players or [])
             if players:
                 rows = []
                 for p in players:
+                    first = getattr(p, "first_name", "") or ""
+                    last = getattr(p, "last_name", "") or ""
+                    full_name = f"{first} {last}".strip() or getattr(p, "name", "N/D")
                     rows.append({
                         "ID": getattr(p, "id", ""),
-                        "Nombre": f"{getattr(p, 'first_name', '')} {getattr(p, 'last_name', '')}".strip(),
+                        "Nombre": full_name,
                         "Edad (años)": getattr(p, "age", ""),
                         "Días": getattr(p, "age_days", ""),
                         "Especialidad": getattr(p, "specialty", "Ninguna"),
                     })
                 st.dataframe(rows, use_container_width=True)
             else:
-                st.write("No se encontraron jugadores juveniles en la lista pública.")
+                st.info("No se encontraron jugadores juveniles en la plantilla actual.")
         except Exception as e:
             st.warning(f"No se pudieron cargar los detalles de la academia juvenil: {e}")
 
@@ -150,12 +154,15 @@ with tab2:
             if yl_id:
                 yl = chpp.youth_league(yl_id)
                 st.subheader(f"Liga Juvenil: {getattr(yl, 'name', yl_id)} (ID: {yl_id})")
-                yl_teams = getattr(yl, "teams", None) or []
+                raw_teams = getattr(yl, "teams", None)
+                yl_teams = raw_teams() if callable(raw_teams) else (raw_teams or [])
                 if yl_teams:
                     st.dataframe(
                         [{"ID Equipo": getattr(t, "id", ""), "Nombre": getattr(t, "name", "")} for t in yl_teams],
                         use_container_width=True,
                     )
+                else:
+                    st.info("No se encontraron equipos inscritos en esta liga juvenil.")
             else:
                 st.info("La academia juvenil no está inscrita actualmente en una liga juvenil.")
         except Exception as e:
