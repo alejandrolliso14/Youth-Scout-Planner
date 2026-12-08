@@ -1,82 +1,178 @@
 import streamlit as st
 from pychpp import CHPP
 
+APP_URL = "https://youth-scout-planner-yxn5hmoxsddaxuhv5fuqee.streamlit.app"
+
 st.set_page_config(page_title="Youth Scout Planner", page_icon="⚽", layout="wide")
 st.title("⚽ Youth Scout Planner")
-st.caption("Herramienta web para analizar academias juveniles, ligas y distribución regional vía Hattrick CHPP.")
+st.caption("Planificador web de ojeadores, academias juveniles y actividad regional vía Hattrick CHPP.")
 
 consumer_key = st.secrets.get("CHPP_CONSUMER_KEY", "").strip()
 consumer_secret = st.secrets.get("CHPP_CONSUMER_SECRET", "").strip()
 
 if not consumer_key or not consumer_secret:
-    st.warning("Faltan las credenciales de desarrollador en los Secrets de la aplicación.")
+    st.error("Faltan las credenciales CHPP en los Secrets del servidor.")
     st.stop()
 
-st.info(
-    "Flujo de acceso: el usuario autoriza su cuenta de Hattrick mediante OAuth 1.0a "
-    "sin necesidad de disponer de una licencia CHPP propia."
-)
+# Cache en memoria del servidor para mapear request_token -> request_token_secret
+# Evita errores 401 cuando el usuario regresa desde Hattrick en una nueva pestaña/recarga
+@st.cache_resource
+def get_token_store():
+    return {}
 
-with st.expander("1. Autorizar cuenta de Hattrick (OAuth)", expanded=True):
-    if st.button("Generar enlace de autorización"):
+token_store = get_token_store()
+
+# Capturar retorno automático desde Hattrick OAuth
+query_params = st.query_params
+returned_token = query_params.get("oauth_token")
+returned_verifier = query_params.get("oauth_verifier")
+
+if returned_token and returned_verifier and "access_token" not in st.session_state:
+    req_secret = token_store.pop(returned_token, None)
+    if req_secret:
         try:
             chpp = CHPP(consumer_key, consumer_secret)
-            auth = chpp.get_auth(callback_url="oob")
+            tokens = chpp.get_access_token(
+                request_token=returned_token,
+                request_token_secret=req_secret,
+                code=returned_verifier,
+            )
+            st.session_state["access_token"] = tokens.get("key") or tokens.get("oauth_token") or tokens.get("access_token")
+            st.session_state["access_secret"] = tokens.get("secret") or tokens.get("oauth_token_secret") or tokens.get("access_token_secret")
+            st.query_params.clear()
+            st.rerun()
+        except Exception as e:
+            st.query_params.clear()
+            st.error(f"Error al completar la autorización OAuth: {e}")
+    else:
+        st.query_params.clear()
+        st.warning("La sesión de autorización expiró. Por favor, inicia sesión de nuevo.")
+
+# Barra lateral: estado de sesión y planificador manual
+with st.sidebar:
+    st.header("Sesión Hattrick")
+    if st.session_state.get("access_token"):
+        st.success("Conectado vía OAuth 1.0a")
+        if st.button("Cerrar sesión"):
+            st.session_state.clear()
+            st.rerun()
+    else:
+        st.info("No conectado")
+
+    st.divider()
+    st.header("Calculadora de Ojeadores")
+    num_scouts = st.slider("Número de ojeadores activos", 1, 3, 3)
+    target_pos = st.selectbox("Búsqueda prioritaria", ["Cualquier jugador", "Portero", "Defensa", "Mediocampo", "Extremo", "Delantero"])
+    st.caption(f"Con {num_scouts} ojeador(es), realiza tus llamadas semanales justo tras la actualización semanal de juveniles.")
+
+# Flujo principal si no está autenticado
+if not st.session_state.get("access_token"):
+    st.markdown(
+        """
+        ### Bienvenido a Youth Scout Planner
+        Esta herramienta permite a cualquier mánager de Hattrick analizar su **academia juvenil**,
+        su **liga juvenil** y su **región** sin necesidad de configurar claves CHPP propias.
+        """
+    )
+    if st.button("🔐 Iniciar sesión con Hattrick", type="primary"):
+        try:
+            chpp = CHPP(consumer_key, consumer_secret)
+            auth = chpp.get_auth(callback_url=APP_URL)
             req_token = auth.get("request_token") or auth.get("oauth_token") or auth.get("key")
             req_secret = auth.get("request_token_secret") or auth.get("oauth_token_secret") or auth.get("secret")
-            st.session_state["req_token"] = req_token
-            st.session_state["req_secret"] = req_secret
-            st.markdown(f"👉 **[Abrir página de autorización en Hattrick]({auth['url']})**")
+            if req_token and req_secret:
+                token_store[req_token] = req_secret
+            st.link_button("👉 Continuar a Hattrick para autorizar", auth["url"], type="primary")
         except Exception as e:
-            st.error(f"Error al generar enlace: {e}")
+            st.error(f"No se pudo iniciar la conexión con Hattrick: {e}")
+    st.stop()
 
-    verifier = st.text_input("Introduce el código de verificación de Hattrick")
-    if st.button("Confirmar código y obtener tokens"):
-        if st.session_state.get("req_token") and verifier.strip():
-            try:
-                chpp = CHPP(consumer_key, consumer_secret)
-                tokens = chpp.get_access_token(
-                    request_token=st.session_state["req_token"],
-                    request_token_secret=st.session_state["req_secret"],
-                    code=verifier.strip(),
-                )
-                acc_token = tokens.get("key") or tokens.get("oauth_token") or tokens.get("access_token")
-                acc_secret = tokens.get("secret") or tokens.get("oauth_token_secret") or tokens.get("access_token_secret")
-                st.session_state["access_token"] = acc_token
-                st.session_state["access_secret"] = acc_secret
-                st.success("✅ Autorización completada para esta sesión.")
-            except Exception as e:
-                st.error(f"Error al verificar el código: {e}")
-        else:
-            st.error("Primero genera el enlace e introduce el código.")
+# Usuario autenticado: cargar datos bajo demanda
+try:
+    chpp = CHPP(
+        consumer_key,
+        consumer_secret,
+        st.session_state["access_token"],
+        st.session_state["access_secret"],
+    )
+    team = chpp.team()
+except Exception as e:
+    st.error(f"Error de autenticación con Hattrick: {e}")
+    st.session_state.clear()
+    st.stop()
 
-with st.expander("2. Consultar datos bajo demanda", expanded=True):
-    if st.session_state.get("access_token") and st.session_state.get("access_secret"):
-        if st.button("Consultar equipo y academia juvenil"):
-            try:
-                chpp = CHPP(
-                    consumer_key,
-                    consumer_secret,
-                    st.session_state["access_token"],
-                    st.session_state["access_secret"],
-                )
-                team = chpp.team()
-                st.write(f"**Equipo:** {team.name} (ID: `{team.id}`)")
+region_obj = getattr(team, "region", None)
+league_obj = getattr(team, "league", None)
+region_name = getattr(region_obj, "name", "N/D")
+region_id = getattr(region_obj, "id", None)
+league_name = getattr(league_obj, "name", "N/D")
+league_id = getattr(league_obj, "id", None)
+youth_id = getattr(team, "youth_team_id", None) or getattr(getattr(team, "youth_team", None), "id", None)
 
-                region_name = getattr(getattr(team, "region", None), "name", "N/D")
-                region_id = getattr(getattr(team, "region", None), "id", "N/D")
-                league_name = getattr(getattr(team, "league", None), "name", "N/D")
-                league_id = getattr(getattr(team, "league", None), "id", "N/D")
+col1, col2, col3 = st.columns(3)
+col1.metric("Equipo Senior", f"{team.name}", f"ID: {team.id}")
+col2.metric("Región", f"{region_name}", f"ID: {region_id or 'N/D'}")
+col3.metric("Liga", f"{league_name}", f"ID: {league_id or 'N/D'}")
 
-                st.write(f"**Región:** {region_name} (ID: `{region_id}`) | **Liga:** {league_name} (ID: `{league_id}`)")
+tab1, tab2, tab3 = st.tabs(["🎓 Academia Juvenil", "🏆 Liga Juvenil", "🗺️ Análisis Regional"])
 
-                youth_id = getattr(team, "youth_team_id", None) or getattr(getattr(team, "youth_team", None), "id", None)
-                if youth_id:
-                    youth = chpp.youth_team(youth_id)
-                    st.write(f"**Academia juvenil:** {youth.name} (ID: `{youth.id}`)")
-                else:
-                    st.write("**Academia juvenil:** Sin academia activa.")
-            except Exception as e:
-                st.error(f"Error al consultar datos: {e}")
+with tab1:
+    if not youth_id:
+        st.info("Este equipo no tiene actualmente una academia juvenil activa.")
     else:
-        st.write("Autoriza primero tu cuenta en el paso 1 para realizar consultas.")
+        try:
+            youth_team = chpp.youth_team(youth_id)
+            st.subheader(f"Academia: {youth_team.name} (ID: {youth_team.id})")
+            players = getattr(youth_team, "players", None) or []
+            if players:
+                rows = []
+                for p in players:
+                    rows.append({
+                        "ID": getattr(p, "id", ""),
+                        "Nombre": f"{getattr(p, 'first_name', '')} {getattr(p, 'last_name', '')}".strip(),
+                        "Edad (años)": getattr(p, "age", ""),
+                        "Días": getattr(p, "age_days", ""),
+                        "Especialidad": getattr(p, "specialty", "Ninguna"),
+                    })
+                st.dataframe(rows, use_container_width=True)
+            else:
+                st.write("No se encontraron jugadores juveniles en la lista pública.")
+        except Exception as e:
+            st.warning(f"No se pudieron cargar los detalles de la academia juvenil: {e}")
+
+with tab2:
+    if not youth_id:
+        st.info("Requiere tener una academia juvenil activa.")
+    else:
+        try:
+            youth_team = chpp.youth_team(youth_id)
+            yl_id = getattr(getattr(youth_team, "youth_league", None), "id", None) or getattr(youth_team, "youth_league_id", None)
+            if yl_id:
+                yl = chpp.youth_league(yl_id)
+                st.subheader(f"Liga Juvenil: {getattr(yl, 'name', yl_id)} (ID: {yl_id})")
+                yl_teams = getattr(yl, "teams", None) or []
+                if yl_teams:
+                    st.dataframe(
+                        [{"ID Equipo": getattr(t, "id", ""), "Nombre": getattr(t, "name", "")} for t in yl_teams],
+                        use_container_width=True,
+                    )
+            else:
+                st.info("La academia juvenil no está inscrita actualmente en una liga juvenil.")
+        except Exception as e:
+            st.warning(f"No se pudo consultar la liga juvenil: {e}")
+
+with tab3:
+    if region_id:
+        try:
+            region = chpp.region(region_id)
+            st.subheader(f"Región: {getattr(region, 'name', region_name)} (ID: {region_id})")
+            st.write(f"**Usuarios activos en la región:** {getattr(region, 'number_of_users', 'N/D')}")
+            st.write(f"**Equipos en la región:** {getattr(region, 'number_of_teams', 'N/D')}")
+            st.info(
+                "Consejo de ojeadores: las regiones con menor densidad de equipos activos por ojeador "
+                "reducen la competencia directa sobre la bolsa regional de juveniles."
+            )
+        except Exception as e:
+            st.warning(f"No se pudieron cargar los detalles de la región: {e}")
+    else:
+        st.info("No se pudo determinar la región del equipo.")
