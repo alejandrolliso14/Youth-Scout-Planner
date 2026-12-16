@@ -405,6 +405,32 @@ with tab2:
             st.error("Introduce un ID numérico válido para la liga juvenil.")
         except Exception as e:
             st.warning(f"No se pudo consultar la liga juvenil: {e}")
+with st.expander("🛠️ Ver muestra XML de diagnóstico (partido y juvenil)"):
+    try:
+        sample_fix = chpp.request(file="youthleaguefixtures", youthLeagueId=yl_id)
+        first_match = sample_fix.find(".//Match")
+        if first_match is not None:
+            st.code(
+                {child.tag: (child.text or child.attrib) for child in first_match},
+                language="python",
+            )
+    except Exception as e:
+        st.write("Error partido:", e)
+
+    if yl_teams:
+        first_tid = str(yl_teams[0].get("ID Academia") or "").strip()
+        if first_tid.isdigit():
+            try:
+                sample_pl = chpp.request(file="youthplayerlist", youthTeamId=int(first_tid))
+                first_player = sample_pl.find(".//YouthPlayer")
+                if first_player is not None:
+                    st.code(
+                        {child.tag: (child.text or child.attrib) for child in first_player},
+                        language="python",
+                    )
+            except Exception as e:
+                st.write("Error juvenil:", e)
+
 
 
 
