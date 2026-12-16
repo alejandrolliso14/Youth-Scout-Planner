@@ -218,13 +218,24 @@ with tab2:
             yl_name = xml_yl.findtext(".//YouthLeagueName") or str(yl_id)
             st.markdown(f"### Liga: {yl_name} (ID: `{yl_id}`)")
 
+            def _first_text(elem, paths):
+                for p in paths:
+                    val = elem.findtext(p)
+                    if val and val.strip():
+                        return val.strip()
+                return ""
+
             yl_teams = []
             for t in xml_yl.findall(".//Team"):
+                team_id_val = _first_text(t, ["YouthTeamID", "TeamID", "ID"])
+                team_name_val = _first_text(
+                    t, ["YouthTeamName", "TeamName", "Name", "YouthLeagueTeamName"]
+                )
                 yl_teams.append({
-                    "ID Academia": t.findtext("YouthTeamID") or "",
-                    "Academia": t.findtext("YouthTeamName") or "",
-                    "Posición": t.findtext("Position") or "",
-                    "Puntos": t.findtext("Points") or "",
+                    "ID Academia": team_id_val,
+                    "Academia": team_name_val or f"Academia {team_id_val}",
+                    "Posición": _first_text(t, ["Position", "Rank"]),
+                    "Puntos": _first_text(t, ["Points"]),
                 })
 
             if yl_teams:
@@ -245,26 +256,55 @@ with tab2:
                 match_rows = []
 
                 for m in xml_fix.findall(".//Match"):
-                    dt_raw = m.findtext("MatchDate") or ""
-                    home_name = m.findtext(".//HomeTeam/HomeYouthTeamName") or "Local"
-                    away_name = m.findtext(".//AwayTeam/AwayYouthTeamName") or "Visitante"
-                    status = m.findtext("Status") or ""
+                    dt_raw = _first_text(m, ["MatchDate", "Date", "StartDate"])
+                    home_name = (
+                        _first_text(
+                            m,
+                            [
+                                ".//HomeTeam/HomeYouthTeamName",
+                                ".//HomeTeam/YouthTeamName",
+                                ".//HomeTeam/TeamName",
+                                ".//HomeTeam/Name",
+                                "HomeTeamName",
+                            ],
+                        )
+                        or f"ID {_first_text(m, ['.//HomeTeam/HomeYouthTeamID', './/HomeTeam/YouthTeamID', 'HomeTeamID'])}"
+                    )
+                    away_name = (
+                        _first_text(
+                            m,
+                            [
+                                ".//AwayTeam/AwayYouthTeamName",
+                                ".//AwayTeam/YouthTeamName",
+                                ".//AwayTeam/TeamName",
+                                ".//AwayTeam/Name",
+                                "AwayTeamName",
+                            ],
+                        )
+                        or f"ID {_first_text(m, ['.//AwayTeam/AwayYouthTeamID', './/AwayTeam/YouthTeamID', 'AwayTeamID'])}"
+                    )
+                    status = _first_text(m, ["Status", "MatchStatus"])
 
-                    try:
-                        dt = datetime.strptime(dt_raw.strip(), "%Y-%m-%d %H:%M:%S")
-                        day_label = dt.strftime("%A")
-                        hour_label = f"{dt.hour:02d}:00"
-                        slot_label = f"{day_label} · {hour_label}"
-                        day_counts[day_label] += 1
-                        hour_counts[hour_label] += 1
-                        slot_counts[slot_label] += 1
-                    except ValueError:
-                        pass
+                    if dt_raw:
+                        parsed_dt = None
+                        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+                            try:
+                                parsed_dt = datetime.strptime(dt_raw, fmt)
+                                break
+                            except ValueError:
+                                continue
+                        if parsed_dt:
+                            day_label = parsed_dt.strftime("%A")
+                            hour_label = f"{parsed_dt.hour:02d}:00"
+                            slot_label = f"{day_label} · {hour_label}"
+                            day_counts[day_label] += 1
+                            hour_counts[hour_label] += 1
+                            slot_counts[slot_label] += 1
 
                     match_rows.append({
-                        "Fecha / Hora": dt_raw,
-                        "Local": home_name,
-                        "Visitante": away_name,
+                        "Fecha / Hora": dt_raw or "N/D",
+                        "Local": home_name.strip(),
+                        "Visitante": away_name.strip(),
                         "Estado": status,
                     })
 
@@ -290,10 +330,46 @@ with tab2:
                     with st.expander(f"Ver partidos listados ({len(match_rows)})"):
                         st.dataframe(match_rows, use_container_width=True)
 
+            st.divider()
+            st.subheader("🔎 Rastreo de juveniles en plantillas de la liga")
+            if st.button("Inspeccionar juveniles de las academias de la liga"):
+                roster_rows = []
+                for row in yl_teams:
+                    tid = row.get("ID Academia")
+                    tname = row.get("Academia")
+                    if not tid or not str(tid).isdigit():
+                        continue
+                    try:
+                        xml_players = chpp.request(file="youthplayerlist", youthTeamId=int(tid))
+                        for p in xml_players.findall(".//YouthPlayer"):
+                            fname = _first_text(p, ["FirstName"])
+                            lname = _first_text(p, ["LastName"])
+                            pname = f"{fname} {lname}".strip() or _first_text(p, ["Name", "YouthPlayerName"])
+                            age = _first_text(p, ["Age"])
+                            days = _first_text(p, ["AgeDays"])
+                            arrival = _first_text(
+                                p, ["ArrivalDate", "JoinedDate", "CreateDate", "EntryDate", "ScoutDate"]
+                            )
+                            roster_rows.append({
+                                "Academia": tname,
+                                "Juvenil": pname,
+                                "Edad": age,
+                                "Días": days,
+                                "Fecha alta / registro": arrival or "No expuesta en XML",
+                            })
+                    except Exception:
+                        continue
+
+                if roster_rows:
+                    st.dataframe(roster_rows, use_container_width=True)
+                else:
+                    st.info("No se pudieron obtener plantillas juveniles públicas en esta liga.")
+
         except ValueError:
             st.error("Introduce un ID numérico válido para la liga juvenil.")
         except Exception as e:
             st.warning(f"No se pudo consultar la liga juvenil: {e}")
+
 
 
 with tab3:
