@@ -162,6 +162,40 @@ with tab1:
     import json
     from pathlib import Path
 
+    REGIONS_ES = [
+        "Sin especificar",
+        "Andalucía",
+        "Aragón",
+        "Asturias",
+        "Barcelona",
+        "Canarias",
+        "Cantabria",
+        "Castilla y León",
+        "Castilla-La Mancha",
+        "Catalunya",
+        "Ceuta y Melilla",
+        "Comunitat Valenciana",
+        "Euskadi",
+        "Extremadura",
+        "Galicia",
+        "Illes Balears",
+        "La Rioja",
+        "Madrid",
+        "Murcia",
+        "Navarra",
+    ]
+
+    CRITERIA_OPTIONS = [
+        "Cualquier tipo de jugador",
+        "Portero",
+        "Defensa",
+        "Defensa lateral",
+        "Mediocampo",
+        "Extremo",
+        "Delantero",
+        "Otro / Personalizado",
+    ]
+
     log_path = Path("historial_academia.json")
     if log_path.exists():
         try:
@@ -180,6 +214,28 @@ with tab1:
             pl_fn = getattr(yt, "players", None)
             players = pl_fn() if callable(pl_fn) else (pl_fn or [])
 
+            c_reg, c_crit, c_extra = st.columns([2, 2, 2])
+            default_region = c_reg.selectbox(
+                "Región de búsqueda actual",
+                REGIONS_ES,
+                key="scout_default_region",
+            )
+            default_crit = c_crit.selectbox(
+                "Criterio / posición actual",
+                CRITERIA_OPTIONS,
+                key="scout_default_crit",
+            )
+            if default_crit == "Otro / Personalizado":
+                active_crit = (
+                    c_extra.text_input(
+                        "Especifica criterio",
+                        key="scout_custom_crit",
+                    ).strip()
+                    or "Otro / Personalizado"
+                )
+            else:
+                active_crit = default_crit
+
             now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
             known_by_id = {
                 str(item.get("ID")): item
@@ -196,16 +252,12 @@ with tab1:
                     f"{getattr(p, 'first_name', '') or ''} "
                     f"{getattr(p, 'last_name', '') or ''}"
                 ).strip() or getattr(p, "name", "N/D")
-                age_val = getattr(p, "age", "")
-                days_val = getattr(p, "age_days", "")
-                spec_val = getattr(p, "specialty", "Ninguna")
+                spec_val = getattr(p, "specialty", None) or "Ninguna"
 
                 current_rows.append(
                     {
                         "ID": pid,
                         "Nombre": pname,
-                        "Edad": age_val,
-                        "Días": days_val,
                         "Especialidad": spec_val,
                     }
                 )
@@ -217,29 +269,42 @@ with tab1:
                             "ID": pid,
                             "Nombre": pname,
                             "Detectado": now_str,
-                            "Edad al detectar": age_val,
-                            "Días al detectar": days_val,
+                            "Región": default_region,
+                            "Criterio": active_crit,
                             "Especialidad": spec_val,
                             "Estado": "En plantilla",
-                            "Notas ojeador": "",
                         }
                         history_data.append(entry)
                         known_by_id[pid] = entry
                         new_count += 1
                     else:
+                        known_by_id[pid].setdefault("Región", "Sin especificar")
+                        known_by_id[pid].setdefault(
+                            "Criterio", "Cualquier tipo de jugador"
+                        )
                         known_by_id[pid]["Estado"] = "En plantilla"
 
             for item in history_data:
-                if str(item.get("ID")) not in current_ids and item.get("Estado") == "En plantilla":
+                item.setdefault("Región", "Sin especificar")
+                item.setdefault("Criterio", "Cualquier tipo de jugador")
+                if (
+                    str(item.get("ID")) not in current_ids
+                    and item.get("Estado") == "En plantilla"
+                ):
                     item["Estado"] = "Fuera de plantilla"
 
-            try:
-                log_path.write_text(
-                    json.dumps(history_data, ensure_ascii=False, indent=2),
-                    encoding="utf-8",
-                )
-            except Exception as e_save:
-                st.caption(f"Nota: no se pudo escribir el archivo local ({e_save}).")
+            def _save_history(data):
+                try:
+                    log_path.write_text(
+                        json.dumps(data, ensure_ascii=False, indent=2),
+                        encoding="utf-8",
+                    )
+                except Exception as e_save:
+                    st.caption(
+                        f"Nota: no se pudo escribir el archivo local ({e_save})."
+                    )
+
+            _save_history(history_data)
 
             m1, m2, m3 = st.columns(3)
             m1.metric("Juveniles actuales", len(current_rows))
@@ -254,15 +319,59 @@ with tab1:
             st.divider()
             st.subheader("🕒 Registro automático de altas detectadas")
             if history_data:
-                st.dataframe(
-                    list(reversed(history_data)),
-                    use_container_width=True,
-                )
+                reversed_hist = list(reversed(history_data))
+                st.dataframe(reversed_hist, use_container_width=True)
+
+                with st.expander("Asignar o actualizar Región y Criterio a un registro"):
+                    labels_map = {
+                        f"{item.get('ID')} · {item.get('Nombre')} ({item.get('Detectado')})": item
+                        for item in reversed_hist
+                    }
+                    sel_key = st.selectbox(
+                        "Selecciona juvenil del historial",
+                        list(labels_map.keys()),
+                        key="edit_hist_player_sel",
+                    )
+                    target_item = labels_map[sel_key]
+
+                    reg_choices = list(REGIONS_ES)
+                    cur_reg = target_item.get("Región") or "Sin especificar"
+                    if cur_reg not in reg_choices:
+                        reg_choices.append(cur_reg)
+
+                    crit_choices = list(CRITERIA_OPTIONS)
+                    cur_crit = (
+                        target_item.get("Criterio") or "Cualquier tipo de jugador"
+                    )
+                    if cur_crit not in crit_choices:
+                        crit_choices.append(cur_crit)
+
+                    e1, e2 = st.columns(2)
+                    new_reg = e1.selectbox(
+                        "Región",
+                        reg_choices,
+                        index=reg_choices.index(cur_reg),
+                        key="edit_hist_reg",
+                    )
+                    new_crit = e2.selectbox(
+                        "Criterio",
+                        crit_choices,
+                        index=crit_choices.index(cur_crit),
+                        key="edit_hist_crit",
+                    )
+
+                    if st.button("Guardar cambios en este registro"):
+                        target_item["Región"] = new_reg
+                        target_item["Criterio"] = new_crit
+                        _save_history(history_data)
+                        st.success("Registro actualizado.")
+                        st.rerun()
             else:
                 st.info("Aún no hay altas registradas.")
 
         except Exception as e:
             st.warning(f"Error en academia: {e}")
+
 
 with tab2:
     st.subheader("🏆 Liga Juvenil y franjas de actividad")
