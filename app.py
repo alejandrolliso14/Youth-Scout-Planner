@@ -223,13 +223,4 @@ with tab2:
             "Si sabes el ID de una liga juvenil, escríbelo arriba para analizarla."
         )
     else:
-        try:
-            yl_id = int(yl_input)
-            xml_yl = chpp.request(file="youthleaguedetails", youthLeagueId=yl_id)
-            yl_name = xml_yl.findtext(".//YouthLeagueName") or str(yl_id)
-            st.markdown(f"### Liga: {yl_name} (ID: `{yl_id}`)")
-
-            def _find_team_label(match_elem, side):
-                container = match_elem.find(f".//{side}Team")
-                if container is not None:
-                    tid =
+        try
