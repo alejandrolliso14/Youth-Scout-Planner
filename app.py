@@ -321,37 +321,71 @@ with tab2:
                             )
                     except Exception:
                         continue
+                st.session_state["yl_players_cache"] = p_rows
 
-                if p_rows:
-                    st.dataframe(p_rows, use_container_width=True)
+            cached_players = st.session_state.get("yl_players_cache", [])
+            if cached_players:
+                acad_options = ["Todas"] + sorted(
+                    {r["Academia"] for r in cached_players if r.get("Academia")}
+                )
+                f_col1, f_col2 = st.columns(2)
+                sel_acad = f_col1.selectbox("Filtrar por academia", acad_options)
+                q_text = f_col2.text_input("Buscar por nombre o ID").strip().lower()
 
-            if st.checkbox("Ver ficha individual de 1 juvenil (youthplayer)"):
+                filtered_players = [
+                    r
+                    for r in cached_players
+                    if (sel_acad == "Todas" or r["Academia"] == sel_acad)
+                    and (
+                        not q_text
+                        or q_text in str(r.get("Juvenil", "")).lower()
+                        or q_text in str(r.get("ID", "")).lower()
+                    )
+                ]
+                st.caption(
+                    f"Mostrando {len(filtered_players)} de {len(cached_players)} juveniles."
+                )
+                st.dataframe(filtered_players, use_container_width=True)
+
+            if st.checkbox("Probar ficha individual (youthplayer)"):
                 sample_pid = None
-                if teams_data and str(teams_data[0]["ID Academia"]).isdigit():
-                    pl0 = chpp.request(
-                        file="youthplayerlist",
-                        youthTeamId=int(teams_data[0]["ID Academia"]),
-                    ).find(".//YouthPlayer")
-                    if pl0 is not None:
-                        sample_pid = _val(pl0, "YouthPlayerID")
+                if cached_players and str(cached_players[0].get("ID", "")).isdigit():
+                    sample_pid = str(cached_players[0]["ID"])
+                elif teams_data and str(teams_data[0]["ID Academia"]).isdigit():
+                    try:
+                        pl0 = chpp.request(
+                            file="youthplayerlist",
+                            youthTeamId=int(teams_data[0]["ID Academia"]),
+                        ).find(".//YouthPlayer")
+                        if pl0 is not None:
+                            sample_pid = _val(pl0, "YouthPlayerID")
+                    except Exception:
+                        pass
+
                 if sample_pid and sample_pid.isdigit():
-                    yp_xml = chpp.request(
-                        file="youthplayer", youthPlayerId=int(sample_pid)
-                    )
-                    st.write(f"Juvenil individual ({sample_pid}):")
-                    st.code(
-                        {
-                            c.tag: (c.text or "").strip()
-                            for c in yp_xml.findall(".//*")
-                            if len(c) == 0
-                        },
-                        language="python",
-                    )
+                    try:
+                        yp_xml = chpp.request(
+                            file="youthplayer", youthPlayerId=int(sample_pid)
+                        )
+                        st.write(f"Juvenil individual ({sample_pid}):")
+                        st.code(
+                            {
+                                c.tag: (c.text or "").strip()
+                                for c in yp_xml.findall(".//*")
+                                if len(c) == 0
+                            },
+                            language="python",
+                        )
+                    except Exception as e_yp:
+                        st.info(
+                            f"Ficha individual ({sample_pid}) no disponible con este token/permiso: {e_yp}"
+                        )
                 else:
                     st.info("No se encontró un ID de juvenil para probar.")
 
         except Exception as e:
             st.warning(f"No se pudo consultar la liga juvenil: {e}")
+
 
 with tab3:
     if reg_id:
