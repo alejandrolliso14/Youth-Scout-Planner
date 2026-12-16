@@ -214,7 +214,7 @@ with tab2:
     else:
         try:
             yl_id = int(yl_input)
-            xml_yl = chpp.request("youthleaguedetails", youthLeagueId=yl_id)
+            xml_yl = chpp.request(file="youthleaguedetails", youthLeagueId=yl_id)
             yl_name = xml_yl.findtext(".//YouthLeagueName") or str(yl_id)
             st.markdown(f"### Liga: {yl_name} (ID: `{yl_id}`)")
 
@@ -238,7 +238,7 @@ with tab2:
             if st.button("Analizar calendario y franjas de la liga juvenil"):
                 from datetime import datetime
 
-                xml_fix = chpp.request("youthleaguefixtures", youthLeagueId=yl_id)
+                xml_fix = chpp.request(file="youthleaguefixtures", youthLeagueId=yl_id)
                 day_counts = Counter()
                 hour_counts = Counter()
                 slot_counts = Counter()
