@@ -570,19 +570,114 @@ with tab2:
 
 
 with tab3:
-    if reg_id:
+    import json
+    from pathlib import Path
+
+    st.subheader("🗺️ Análisis Regional y Ventanas de Ojeador")
+
+    log_path = Path("historial_academia.json")
+    if log_path.exists():
         try:
-            reg = chpp.region(reg_id)
-            st.subheader(
-                f"Región: {getattr(reg, 'name', reg_name)} (ID: {reg_id})"
+            hist_records = json.loads(log_path.read_text(encoding="utf-8"))
+        except Exception:
+            hist_records = []
+    else:
+        hist_records = []
+
+    now_dt = datetime.now()
+    parsed_times = []
+    hour_counts = Counter({f"{h:02d}:00": 0 for h in range(24)})
+    weekday_counts = Counter()
+    region_counts = Counter()
+    crit_counts = Counter()
+
+    for rec in hist_records:
+        dt_raw = str(rec.get("Detectado") or "").strip()
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+            try:
+                dt_obj = datetime.strptime(dt_raw, fmt)
+                parsed_times.append(dt_obj)
+                hour_counts[f"{dt_obj.hour:02d}:00"] += 1
+                weekday_counts[dt_obj.strftime("%A")] += 1
+                break
+            except ValueError:
+                continue
+
+        reg_val = str(rec.get("Región") or "Sin especificar").strip() or "Sin especificar"
+        crit_val = (
+            str(rec.get("Criterio") or "Cualquier tipo de jugador").strip()
+            or "Cualquier tipo de jugador"
+        )
+        region_counts[reg_val] += 1
+        crit_counts[crit_val] += 1
+
+    if parsed_times:
+        last_dt = max(parsed_times)
+        hours_since_last = round((now_dt - last_dt).total_seconds() / 3600.0, 1)
+        last_dt_label = last_dt.strftime("%Y-%m-%d %H:%M")
+    else:
+        hours_since_last = None
+        last_dt_label = "Sin registros aún"
+
+    k1, k2, k3 = st.columns(3)
+    k1.metric(
+        "Horas desde última alta registrada",
+        f"{hours_since_last} h" if hours_since_last is not None else "N/D",
+    )
+    k2.metric("Última alta detectada", last_dt_label)
+    k3.metric("Altas históricas en log", len(hist_records))
+
+    st.divider()
+    st.subheader("🕒 Distribución horaria y búsqueda de huecos")
+    if parsed_times:
+        st.bar_chart(dict(hour_counts))
+
+        quiet_slots = sorted(hour_counts.items(), key=lambda kv: (kv[1], kv[0]))
+        st.caption(
+            "Horas con menor registro en tu historial (candidatas a franja tranquila):"
+        )
+        st.dataframe(
+            [
+                {"Hora": h, "Altas registradas": c}
+                for h, c in quiet_slots[:8]
+            ],
+            use_container_width=True,
+        )
+
+        if weekday_counts:
+            st.caption("Actividad por día de la semana en tu registro:")
+            st.bar_chart(dict(weekday_counts))
+    else:
+        st.info(
+            "Aún no hay marcas de tiempo suficientes en historial_academia.json para graficar franjas."
+        )
+
+    st.divider()
+    st.subheader("📍 Regiones y criterios en tu historial")
+    col_r, col_c = st.columns(2)
+
+    with col_r:
+        st.caption("Frecuencia por región registrada")
+        if region_counts:
+            st.dataframe(
+                [
+                    {"Región": r, "Registros": c}
+                    for r, c in region_counts.most_common()
+                ],
+                use_container_width=True,
             )
-            st.write(
-                f"**Usuarios activos:** "
-                f"{getattr(reg, 'number_of_users', 'N/D')}"
+        else:
+            st.info("Sin datos regionales aún.")
+
+    with col_c:
+        st.caption("Frecuencia por criterio / posición")
+        if crit_counts:
+            st.dataframe(
+                [
+                    {"Criterio": cr, "Registros": c}
+                    for cr, c in crit_counts.most_common()
+                ],
+                use_container_width=True,
             )
-            st.write(
-                f"**Equipos en la región:** "
-                f"{getattr(reg, 'number_of_teams', 'N/D')}"
-            )
-        except Exception as e:
-            st.warning(f"No se pudieron cargar los detalles de la región: {e}")
+        else:
+            st.info("Sin criterios registrados aún.")
