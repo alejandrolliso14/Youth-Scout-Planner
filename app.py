@@ -182,108 +182,134 @@ with tab1:
             st.warning(f"No se pudieron cargar los detalles de la academia juvenil: {e}")
 
 with tab2:
-    if not youth_id:
-        st.info("Requiere tener una academia juvenil activa.")
-    else:
+    st.subheader("🏆 Liga Juvenil y franjas de actividad")
+
+    detected_yl_id = None
+    if youth_id:
         try:
             youth_team = chpp.youth_team(youth_id)
-            yl_id = getattr(getattr(youth_team, "youth_league", None), "id", None) or getattr(
-                youth_team, "youth_league_id", None
-            )
-            if yl_id:
-                yl = chpp.youth_league(yl_id)
-                st.subheader(f"Liga Juvenil: {getattr(yl, 'name', yl_id)} (ID: {yl_id})")
-                yl_teams = _call_or_attr(yl, "teams", []) or []
-                if yl_teams:
-                    st.dataframe(
-                        [
-                            {"ID Equipo": getattr(t, "id", ""), "Nombre": getattr(t, "name", "")}
-                            for t in yl_teams
-                        ],
-                        use_container_width=True,
-                    )
-                else:
-                    st.info("No se encontraron equipos inscritos en esta liga juvenil.")
+            yl_obj = _call_or_attr(youth_team, "youth_league", None)
+            if yl_obj is not None:
+                detected_yl_id = getattr(yl_obj, "id", None) or _call_or_attr(yl_obj, "id", None)
+            if not detected_yl_id:
+                for attr in ("youth_league_id", "league_id", "youthleague_id"):
+                    val = _call_or_attr(youth_team, attr, None)
+                    if val:
+                        detected_yl_id = val
+                        break
+        except Exception as e:
+            st.warning(f"No se pudo leer la liga desde la academia: {e}")
 
-                st.divider()
-                st.subheader("⏱️ Explorador de franjas horarias y actividad en la liga")
+    yl_input = st.text_input(
+        "ID de Liga Juvenil (se rellena si se detecta o puedes introducir uno manualmente)",
+        value=str(detected_yl_id) if detected_yl_id else "",
+        placeholder="Ej. 123456",
+    ).strip()
 
-                if st.button("Analizar calendario y franjas de la liga juvenil"):
-                    fixtures_obj = None
-                    for method_name in ("youth_league_fixtures", "youth_fixtures"):
-                        fn = getattr(chpp, method_name, None)
-                        if callable(fn):
-                            fixtures_obj = fn(yl_id)
+    if not yl_input:
+        st.info(
+            "No se detectó una liga juvenil activa en tu academia en este momento. "
+            "Si sabes el ID de una liga juvenil, escríbelo arriba para analizarla."
+        )
+    else:
+        try:
+            yl_id = int(yl_input)
+            yl = chpp.youth_league(yl_id)
+            st.markdown(f"### Liga: {getattr(yl, 'name', yl_id)} (ID: `{yl_id}`)")
+
+            yl_teams = _call_or_attr(yl, "teams", []) or []
+            if yl_teams:
+                st.dataframe(
+                    [
+                        {"ID Equipo": getattr(t, "id", ""), "Nombre": getattr(t, "name", "")}
+                        for t in yl_teams
+                    ],
+                    use_container_width=True,
+                )
+            else:
+                st.info("No se encontraron equipos listados en esta liga juvenil.")
+
+            st.divider()
+            st.subheader("⏱️ Explorador de franjas horarias y actividad en la liga")
+
+            if st.button("Analizar calendario y franjas de la liga juvenil"):
+                fixtures_obj = None
+                for method_name in ("youth_league_fixtures", "youth_fixtures"):
+                    fn = getattr(chpp, method_name, None)
+                    if callable(fn):
+                        fixtures_obj = fn(yl_id)
+                        break
+
+                raw_matches = []
+                if fixtures_obj is not None:
+                    for attr in ("matches", "fixtures", "match_list"):
+                        candidate = _call_or_attr(fixtures_obj, attr, None)
+                        if candidate:
+                            raw_matches = list(candidate)
                             break
 
-                    raw_matches = []
-                    if fixtures_obj is not None:
-                        for attr in ("matches", "fixtures", "match_list"):
-                            candidate = _call_or_attr(fixtures_obj, attr, None)
-                            if candidate:
-                                raw_matches = list(candidate)
-                                break
+                day_counts = Counter()
+                hour_counts = Counter()
+                slot_counts = Counter()
+                match_rows = []
 
-                    day_counts = Counter()
-                    hour_counts = Counter()
-                    slot_counts = Counter()
-                    match_rows = []
+                for m in raw_matches:
+                    dt = _extract_dt(m)
+                    home_name = _call_or_attr(
+                        _call_or_attr(m, "home_team"), "name"
+                    ) or getattr(m, "home_team_name", "Local")
+                    away_name = _call_or_attr(
+                        _call_or_attr(m, "away_team"), "name"
+                    ) or getattr(m, "away_team_name", "Visitante")
 
-                    for m in raw_matches:
-                        dt = _extract_dt(m)
-                        home_name = _call_or_attr(
-                            _call_or_attr(m, "home_team"), "name"
-                        ) or getattr(m, "home_team_name", "Local")
-                        away_name = _call_or_attr(
-                            _call_or_attr(m, "away_team"), "name"
-                        ) or getattr(m, "away_team_name", "Visitante")
-
-                        if hasattr(dt, "strftime"):
-                            day_label = dt.strftime("%A")
-                            hour_label = f"{dt.hour:02d}:00"
-                            slot_label = f"{day_label} · {hour_label}"
-                            day_counts[day_label] += 1
-                            hour_counts[hour_label] += 1
-                            slot_counts[slot_label] += 1
-                            dt_str = dt.strftime("%Y-%m-%d %H:%M")
-                        else:
-                            dt_str = str(dt) if dt is not None else "N/D"
-
-                        match_rows.append(
-                            {
-                                "Fecha / Hora": dt_str,
-                                "Local": home_name,
-                                "Visitante": away_name,
-                            }
-                        )
-
-                    if slot_counts:
-                        st.markdown("**Franjas más frecuentes registradas en la liga (día + hora):**")
-                        top_slots = [
-                            {"Franja (Día · Hora)": slot, "Registros": count}
-                            for slot, count in slot_counts.most_common(10)
-                        ]
-                        st.dataframe(top_slots, use_container_width=True)
-
-                        c_left, c_right = st.columns(2)
-                        with c_left:
-                            st.markdown("**Distribución por día:**")
-                            st.bar_chart(dict(day_counts))
-                        with c_right:
-                            st.markdown("**Distribución por hora:**")
-                            st.bar_chart(dict(sorted(hour_counts.items())))
+                    if hasattr(dt, "strftime"):
+                        day_label = dt.strftime("%A")
+                        hour_label = f"{dt.hour:02d}:00"
+                        slot_label = f"{day_label} · {hour_label}"
+                        day_counts[day_label] += 1
+                        hour_counts[hour_label] += 1
+                        slot_counts[slot_label] += 1
+                        dt_str = dt.strftime("%Y-%m-%d %H:%M")
                     else:
-                        st.info(
-                            "No se encontraron marcas temporales detalladas en los partidos de esta liga juvenil."
-                        )
+                        dt_str = str(dt) if dt is not None else "N/D"
 
-                    if match_rows:
-                        with st.expander(f"Ver partidos listados ({len(match_rows)})"):
-                            st.dataframe(match_rows, use_container_width=True)
-            else:
-                st.info("La academia juvenil no está inscrita actualmente en una liga juvenil.")
+                    match_rows.append(
+                        {
+                            "Fecha / Hora": dt_str,
+                            "Local": home_name,
+                            "Visitante": away_name,
+                        }
+                    )
+
+                if slot_counts:
+                    st.markdown("**Franjas más frecuentes registradas en la liga (día + hora):**")
+                    top_slots = [
+                        {"Franja (Día · Hora)": slot, "Registros": count}
+                        for slot, count in slot_counts.most_common(10)
+                    ]
+                    st.dataframe(top_slots, use_container_width=True)
+
+                    c_left, c_right = st.columns(2)
+                    with c_left:
+                        st.markdown("**Distribución por día:**")
+                        st.bar_chart(dict(day_counts))
+                    with c_right:
+                        st.markdown("**Distribución por hora:**")
+                        st.bar_chart(dict(sorted(hour_counts.items())))
+                else:
+                    st.info(
+                        "No se encontraron marcas temporales detalladas en los partidos de esta liga juvenil."
+                    )
+
+                if match_rows:
+                    with st.expander(f"Ver partidos listados ({len(match_rows)})"):
+                        st.dataframe(match_rows, use_container_width=True)
+
+        except ValueError:
+            st.error("Introduce un ID numérico válido para la liga juvenil.")
         except Exception as e:
             st.warning(f"No se pudo consultar la liga juvenil: {e}")
+
 
 with tab3:
     if region_id:
