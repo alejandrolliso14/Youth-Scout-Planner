@@ -137,4 +137,4 @@ with tab1:
 
 with tab2:
     st.subheader("🏆 Liga Juvenil y franjas de actividad")
-    yl_input = st.text_input("ID de Liga Juvenil", value="385782
+    yl_input = st.text_input("ID de Liga Juvenil", value="385782").strip()
