@@ -77,7 +77,9 @@ def _save_json(p: Path, data_val):
 
 @st.cache_resource
 def _init_chpp() -> CHPP:
-    consumer_key = _get_secret("CONSUMER_KEY") or _get_secret("HATTRICK_CONSUMER_KEY")
+    consumer_key = _get_secret("CONSUMER_KEY") or _get_secret(
+        "HATTRICK_CONSUMER_KEY"
+    )
     consumer_secret = _get_secret("CONSUMER_SECRET") or _get_secret(
         "HATTRICK_CONSUMER_SECRET"
     )
@@ -88,13 +90,12 @@ def _init_chpp() -> CHPP:
         "HATTRICK_ACCESS_TOKEN_SECRET"
     )
 
-    chpp_client = CHPP(
+    return CHPP(
         consumer_key,
         consumer_secret,
         access_token,
         access_token_secret,
     )
-    return chpp_client
 
 
 try:
@@ -109,49 +110,106 @@ except Exception as e_auth:
 
 st.title("⚽ Youth Scout Planner")
 
-# --- SELECTOR MULTI-EQUIPO (ESPAÑA / CAMERÚN / GIBRALTAR) ---
+# --- SELECTOR MULTI-EQUIPO POR ID (SIN LLAMAR A chpp.user()) ---
+teams_config_path = Path("equipos_config.json")
+saved_teams = _load_json(teams_config_path, [])
+
 try:
-    user_obj = chpp.user()
-    raw_teams = getattr(user_obj, "teams", None)
-    if callable(raw_teams):
-        raw_teams = raw_teams()
-    user_teams = list(raw_teams) if raw_teams else [chpp.team()]
-except Exception as e_user:
-    st.error(f"Error al obtener los equipos del usuario en CHPP: {e_user}")
+    default_team = chpp.team()
+    default_tid = str(getattr(default_team, "id", "") or "")
+    default_tname = getattr(default_team, "name", f"Equipo {default_tid}")
+except Exception as e_def:
+    st.error(f"Error al consultar el equipo principal con chpp.team(): {e_def}")
     st.stop()
 
-team_options = {}
-for t_item in user_teams:
-    t_id = getattr(t_item, "id", None)
-    t_name = getattr(t_item, "name", f"Equipo {t_id}")
-    lg_obj = getattr(t_item, "league", None)
-    lg_name = getattr(lg_obj, "name", "") if lg_obj else ""
-    label = f"{t_name} ({lg_name})" if lg_name else f"{t_name} (ID: {t_id})"
-    team_options[label] = t_item
+if default_tid and not any(
+    str(item.get("team_id")) == default_tid for item in saved_teams
+):
+    saved_teams.insert(
+        0,
+        {
+            "team_id": default_tid,
+            "label": f"{default_tname} (Principal)",
+            "youth_id": "",
+        },
+    )
+    _save_json(teams_config_path, saved_teams)
 
-selected_team_label = st.sidebar.selectbox(
-    "🌍 Equipo / País activo",
-    list(team_options.keys()),
-    key="active_user_team_select",
-)
-selected_team_summary = team_options[selected_team_label]
+with st.sidebar.expander("➕ Añadir otro equipo (Camerún / Gibraltar / etc.)"):
+    new_tid_input = st.text_input("Team ID", key="add_team_id_input")
+    new_tlabel_input = st.text_input(
+        "Etiqueta (ej. Camerún)", key="add_team_label_input"
+    )
+    new_yid_input = st.text_input(
+        "Youth Team ID (opcional)", key="add_youth_id_input"
+    )
+    if st.button("Guardar equipo", key="btn_save_new_team"):
+        clean_tid = new_tid_input.strip()
+        if clean_tid:
+            clean_label = (
+                new_tlabel_input.strip() or f"Equipo {clean_tid}"
+            )
+            clean_yid = new_yid_input.strip()
+            updated = [
+                item
+                for item in saved_teams
+                if str(item.get("team_id")) != clean_tid
+            ]
+            updated.append(
+                {
+                    "team_id": clean_tid,
+                    "label": clean_label,
+                    "youth_id": clean_yid,
+                }
+            )
+            _save_json(teams_config_path, updated)
+            st.rerun()
+
+if saved_teams:
+    choice_labels = [
+        f"{item.get('label')} · ID {item.get('team_id')}"
+        for item in saved_teams
+    ]
+    selected_idx = st.sidebar.selectbox(
+        "🌍 Equipo / País activo",
+        range(len(choice_labels)),
+        format_func=lambda i: choice_labels[i],
+        key="active_team_idx_select",
+    )
+    active_cfg = saved_teams[selected_idx]
+    chosen_tid = str(active_cfg.get("team_id") or default_tid)
+    manual_yid = str(active_cfg.get("youth_id") or "").strip()
+else:
+    chosen_tid = default_tid
+    manual_yid = ""
 
 try:
-    team = chpp.team(getattr(selected_team_summary, "id", None))
-except Exception:
-    team = selected_team_summary
+    if chosen_tid and chosen_tid != default_tid:
+        team = chpp.team(int(chosen_tid))
+    else:
+        team = default_team
+except Exception as e_t:
+    st.warning(
+        f"No se pudo cargar el Team ID {chosen_tid} ({e_t}). Usando equipo principal."
+    )
+    team = default_team
 
-yt_attr = getattr(team, "youth_team", None)
-if callable(yt_attr):
-    try:
-        yt_resolved = yt_attr()
-        youth_id = getattr(yt_resolved, "id", None)
-    except Exception:
-        youth_id = getattr(team, "youth_team_id", None)
+if manual_yid:
+    youth_id = manual_yid
 else:
-    youth_id = getattr(yt_attr, "id", None) or getattr(team, "youth_team_id", None)
+    yt_attr = getattr(team, "youth_team", None)
+    if callable(yt_attr):
+        try:
+            yt_resolved = yt_attr()
+            youth_id = getattr(yt_resolved, "id", None)
+        except Exception:
+            youth_id = getattr(team, "youth_team_id", None)
+    else:
+        youth_id = getattr(yt_attr, "id", None) or getattr(
+            team, "youth_team_id", None
+        )
 
-active_team_id = str(getattr(team, "id", "default"))
+active_team_id = str(getattr(team, "id", chosen_tid or "default"))
 active_league_obj = getattr(team, "league", None)
 active_league_id = getattr(active_league_obj, "id", None)
 active_league_name = getattr(active_league_obj, "name", "País actual")
@@ -176,10 +234,12 @@ with tab1:
     history_data = _load_json(log_path, [])
 
     if not youth_id:
-        st.info("Sin academia juvenil activa en este equipo.")
+        st.info(
+            "Sin academia juvenil activa en este equipo. Puedes indicar su Youth Team ID en la barra lateral."
+        )
     else:
         try:
-            yt = chpp.youth_team(youth_id)
+            yt = chpp.youth_team(int(youth_id))
             st.subheader(f"Academia: {yt.name} (ID: {yt.id})")
             pl_fn = getattr(yt, "players", None)
             players = pl_fn() if callable(pl_fn) else (pl_fn or [])
@@ -248,7 +308,9 @@ with tab1:
                         known_by_id[pid] = entry
                         new_count += 1
                     else:
-                        known_by_id[pid].setdefault("Región", "Sin especificar")
+                        known_by_id[pid].setdefault(
+                            "Región", "Sin especificar"
+                        )
                         known_by_id[pid].setdefault(
                             "Criterio", "Cualquier tipo de jugador"
                         )
@@ -353,10 +415,10 @@ with tab2:
             scouts_fn = getattr(chpp, "youth_scouts", None)
             scouts_list = []
             if callable(scouts_fn):
-                res_sc = scouts_fn(youth_id)
+                res_sc = scouts_fn(int(youth_id))
                 scouts_list = res_sc() if callable(res_sc) else (res_sc or [])
             else:
-                yt_sc = chpp.youth_team(youth_id)
+                yt_sc = chpp.youth_team(int(youth_id))
                 sc_attr = getattr(yt_sc, "scouts", None)
                 scouts_list = sc_attr() if callable(sc_attr) else (sc_attr or [])
 
@@ -427,7 +489,9 @@ with tab3:
 
     if discover_btn:
         if not active_league_id:
-            st.warning("No se pudo determinar el ID de liga/país del equipo activo.")
+            st.warning(
+                "No se pudo determinar el ID de liga/país del equipo activo."
+            )
         else:
             with st.spinner(
                 "Buscando divisiones y equipos con academia en el país..."
@@ -453,7 +517,7 @@ with tab3:
                             units = getattr(llu, "league_level_units", None)
                             if callable(units):
                                 units = units()
-                            for u in (units or []):
+                            for u in units or []:
                                 uid = getattr(u, "id", None)
                                 if uid:
                                     unit_ids.append(uid)
@@ -470,14 +534,16 @@ with tab3:
                             t_list = getattr(l_details, "teams", None)
                             if callable(t_list):
                                 t_list = t_list()
-                            for tm in (t_list or []):
+                            for tm in t_list or []:
                                 tid = getattr(tm, "id", None)
                                 if not tid:
                                     continue
                                 try:
                                     t_full = chpp.team(tid)
                                     yt_f = getattr(t_full, "youth_team", None)
-                                    yid_f = getattr(yt_f, "id", None) or getattr(
+                                    yid_f = getattr(
+                                        yt_f, "id", None
+                                    ) or getattr(
                                         t_full, "youth_team_id", None
                                     )
                                     reg_f = getattr(
@@ -491,7 +557,9 @@ with tab3:
                                             {
                                                 "youth_id": str(yid_f),
                                                 "team_name": getattr(
-                                                    t_full, "name", f"Team {tid}"
+                                                    t_full,
+                                                    "name",
+                                                    f"Team {tid}",
                                                 ),
                                                 "region": reg_f,
                                             }
@@ -554,7 +622,9 @@ with tab3:
                                             "Hora": f"{now_scan_dt.hour:02d}:00",
                                             "Día": now_scan_dt.strftime("%A"),
                                             "Región": reg_s,
-                                            "Academia": ac.get("team_name", yid_s),
+                                            "Academia": ac.get(
+                                                "team_name", yid_s
+                                            ),
                                             "PlayerID": pid_s,
                                         }
                                     )
@@ -613,7 +683,10 @@ with tab3:
         with col_er1:
             st.caption("Altas detectadas por región del país")
             st.dataframe(
-                [{"Región": r, "Altas": c} for r, c in ev_regions.most_common()],
+                [
+                    {"Región": r, "Altas": c}
+                    for r, c in ev_regions.most_common()
+                ],
                 use_container_width=True,
             )
         with col_er2:
