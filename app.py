@@ -191,7 +191,6 @@ with tab1:
                 st.info("No hay juveniles en la plantilla.")
         except Exception as e:
             st.warning(f"Error en academia: {e}")
-
 with tab2:
     st.subheader("🏆 Liga Juvenil y franjas de actividad")
     yl_input = st.text_input("ID de Liga Juvenil", value="385782").strip()
@@ -207,8 +206,7 @@ with tab2:
             yl_name = _val(xml_yl, "YouthLeagueName") or str(yl_id)
             st.markdown(f"### Liga: {yl_name} (ID: `{yl_id}`)")
 
-            teams_data = []
-            names_by_id = {}
+            teams_data, names_by_id = [], {}
             for t in xml_yl.findall(".//Team"):
                 tid = t.attrib.get("id") or _val(t, "YouthTeamID", "TeamID")
                 tname = (
@@ -235,44 +233,29 @@ with tab2:
                 xml_fix = chpp.request(
                     file="youthleaguefixtures", youthLeagueId=yl_id
                 )
-                day_c, hour_c, slot_c = Counter(), Counter(), Counter()
-                rows = []
+                day_c, hour_c, slot_c, rows = (
+                    Counter(),
+                    Counter(),
+                    Counter(),
+                    [],
+                )
 
                 for m in xml_fix.findall(".//Match"):
                     dt_str = _val(m, "MatchDate", "Date")
                     h_node = m.find(".//HomeTeam")
                     a_node = m.find(".//AwayTeam")
-                    hid = (
-                        h_node.attrib.get("id") if h_node is not None else ""
-                    ) or _val(
-                        h_node, "HomeYouthTeamID", "YouthTeamID", "TeamID"
-                    )
-                    aid = (
-                        a_node.attrib.get("id") if a_node is not None else ""
-                    ) or _val(
-                        a_node, "AwayYouthTeamID", "YouthTeamID", "TeamID"
-                    )
+
+                    hid = _val(h_node, "HomeTeamID")
+                    aid = _val(a_node, "AwayTeamID")
                     h_lbl = (
-                        names_by_id.get(str(hid))
-                        or _val(
-                            h_node,
-                            "HomeYouthTeamName",
-                            "YouthTeamName",
-                            "TeamName",
-                            "Name",
-                        )
-                        or f"ID {hid}"
+                        _val(h_node, "HomeTeamName")
+                        or names_by_id.get(str(hid))
+                        or (f"Equipo {hid}" if hid else "Local")
                     )
                     a_lbl = (
-                        names_by_id.get(str(aid))
-                        or _val(
-                            a_node,
-                            "AwayYouthTeamName",
-                            "YouthTeamName",
-                            "TeamName",
-                            "Name",
-                        )
-                        or f"ID {aid}"
+                        _val(a_node, "AwayTeamName")
+                        or names_by_id.get(str(aid))
+                        or (f"Equipo {aid}" if aid else "Visitante")
                     )
 
                     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
@@ -325,80 +308,47 @@ with tab2:
                             file="youthplayerlist", youthTeamId=int(tid)
                         )
                         for p in xml_pl.findall(".//YouthPlayer"):
+                            pid = _val(p, "YouthPlayerID")
                             pname = (
                                 f"{_val(p, 'FirstName')} {_val(p, 'LastName')}"
-                            ).strip() or _val(
-                                p, "Name", "YouthPlayerName"
-                            )
-                            age_raw = _val(
-                                p, "Age", "AgeYears", "PlayerAge"
-                            )
-                            days_raw = _val(p, "AgeDays", "Days")
-                            a_i = int(age_raw) if age_raw.isdigit() else None
-                            d_i = int(days_raw) if days_raw.isdigit() else None
-                            tot = (
-                                (a_i * 112 + d_i)
-                                if (a_i is not None and d_i is not None)
-                                else None
-                            )
+                            ).strip() or _val(p, "Name", "YouthPlayerName")
                             p_rows.append(
                                 {
+                                    "ID": pid,
                                     "Academia": row["Academia"],
                                     "Juvenil": pname,
-                                    "Edad": (
-                                        a_i
-                                        if a_i is not None
-                                        else (age_raw or "N/D")
-                                    ),
-                                    "Días": (
-                                        d_i
-                                        if d_i is not None
-                                        else (days_raw or "N/D")
-                                    ),
-                                    "Días totales": tot,
                                 }
                             )
                     except Exception:
                         continue
 
                 if p_rows:
-                    p_rows.sort(
-                        key=lambda x: (
-                            x["Días totales"]
-                            if x["Días totales"] is not None
-                            else 999999
-                        )
-                    )
                     st.dataframe(p_rows, use_container_width=True)
 
-            if st.checkbox(
-                "Mostrar etiquetas XML del primer partido y primer juvenil"
-            ):
-                fix0 = chpp.request(
-                    file="youthleaguefixtures", youthLeagueId=yl_id
-                ).find(".//Match")
-                if fix0 is not None:
-                    st.write("Partido:", [c.tag for c in fix0])
-                    for c in fix0:
-                        if len(c) > 0:
-                            st.write(
-                                f"  {c.tag} ->",
-                                {
-                                    sc.tag: (sc.text or "").strip()
-                                    for sc in c
-                                },
-                            )
+            if st.checkbox("Ver ficha individual de 1 juvenil (youthplayer)"):
+                sample_pid = None
                 if teams_data and str(teams_data[0]["ID Academia"]).isdigit():
                     pl0 = chpp.request(
                         file="youthplayerlist",
                         youthTeamId=int(teams_data[0]["ID Academia"]),
                     ).find(".//YouthPlayer")
                     if pl0 is not None:
-                        st.write("Juvenil attrib:", pl0.attrib)
-                        st.write(
-                            "Juvenil campos:",
-                            {c.tag: (c.text or "").strip() for c in pl0},
-                        )
+                        sample_pid = _val(pl0, "YouthPlayerID")
+                if sample_pid and sample_pid.isdigit():
+                    yp_xml = chpp.request(
+                        file="youthplayer", youthPlayerId=int(sample_pid)
+                    )
+                    st.write(f"Juvenil individual ({sample_pid}):")
+                    st.code(
+                        {
+                            c.tag: (c.text or "").strip()
+                            for c in yp_xml.findall(".//*")
+                            if len(c) == 0
+                        },
+                        language="python",
+                    )
+                else:
+                    st.info("No se encontró un ID de juvenil para probar.")
 
         except Exception as e:
             st.warning(f"No se pudo consultar la liga juvenil: {e}")
