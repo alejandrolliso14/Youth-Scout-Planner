@@ -49,7 +49,6 @@ def get_token_store():
 
 token_store = get_token_store()
 
-# Capturar retorno automático desde Hattrick OAuth
 query_params = st.query_params
 returned_token = query_params.get("oauth_token")
 returned_verifier = query_params.get("oauth_verifier")
@@ -81,7 +80,6 @@ if returned_token and returned_verifier and "access_token" not in st.session_sta
         st.query_params.clear()
         st.warning("La sesión de autorización expiró. Por favor, inicia sesión de nuevo.")
 
-# Barra lateral
 with st.sidebar:
     st.header("Sesión Hattrick")
     if st.session_state.get("access_token"):
@@ -103,7 +101,6 @@ with st.sidebar:
         f"Con {num_scouts} ojeador(es), realiza tus llamadas semanales justo tras la actualización semanal de juveniles."
     )
 
-# Pantalla de login si no está autenticado
 if not st.session_state.get("access_token"):
     st.markdown(
         """
@@ -129,7 +126,6 @@ if not st.session_state.get("access_token"):
             st.error(f"No se pudo iniciar la conexión con Hattrick: {e}")
     st.stop()
 
-# Usuario autenticado: cargar datos
 try:
     chpp = CHPP(
         consumer_key,
@@ -217,10 +213,192 @@ with tab2:
     yl_teams = []
     team_name_by_id = {}
 
-    if not yl_input:
-        st.info(
-            "No se detectó una liga juvenil activa en tu academia en este momento. "
-            "Si sabes el ID de una liga juvenil, escríbelo arriba para analizarla."
-        )
-    else:
-        try
+    if yl_input.isdigit():
+        try:
+            yl_id = int(yl_input)
+            xml_yl = chpp.request(file="youthleaguedetails", youthLeagueId=yl_id)
+            yl_name = xml_yl.findtext(".//YouthLeagueName") or str(yl_id)
+            st.markdown(f"### Liga: {yl_name} (ID: `{yl_id}`)")
+
+            for t in xml_yl.findall(".//Team"):
+                team_id_val = (
+                    t.attrib.get("id")
+                    or t.attrib.get("ID")
+                    or _first_text(t, ["YouthTeamID", "TeamID", "ID"])
+                )
+                team_name_val = (
+                    t.attrib.get("name")
+                    or t.attrib.get("Name")
+                    or _first_text(
+                        t, ["YouthTeamName", "TeamName", "Name", "YouthLeagueTeamName"]
+                    )
+                )
+                clean_name = team_name_val or (
+                    f"Academia {team_id_val}" if team_id_val else "Academia"
+                )
+                if team_id_val:
+                    team_name_by_id[str(team_id_val).strip()] = clean_name
+                yl_teams.append(
+                    {
+                        "ID Academia": team_id_val,
+                        "Academia": clean_name,
+                        "Posición": _first_text(t, ["Position", "Rank"]),
+                        "Puntos": _first_text(t, ["Points"]),
+                    }
+                )
+
+            if yl_teams:
+                st.dataframe(yl_teams, use_container_width=True)
+
+            st.divider()
+            st.subheader("⏱️ Explorador de franjas horarias y actividad en la liga")
+
+            if st.button("Analizar calendario y franjas de la liga juvenil"):
+                xml_fix = chpp.request(file="youthleaguefixtures", youthLeagueId=yl_id)
+                day_counts = Counter()
+                hour_counts = Counter()
+                slot_counts = Counter()
+                match_rows = []
+
+                for m in xml_fix.findall(".//Match"):
+                    dt_raw = _first_text(m, ["MatchDate", "Date", "StartDate"])
+                    status = _first_text(m, ["Status", "MatchStatus"])
+
+                    home_node = m.find(".//HomeTeam")
+                    away_node = m.find(".//AwayTeam")
+                    home_id = (
+                        home_node.attrib.get("id") if home_node is not None else ""
+                    ) or _first_text(
+                        m,
+                        [
+                            ".//HomeTeam/HomeYouthTeamID",
+                            ".//HomeTeam/YouthTeamID",
+                            "HomeTeamID",
+                            "HomeYouthTeamID",
+                        ],
+                    )
+                    away_id = (
+                        away_node.attrib.get("id") if away_node is not None else ""
+                    ) or _first_text(
+                        m,
+                        [
+                            ".//AwayTeam/AwayYouthTeamID",
+                            ".//AwayTeam/YouthTeamID",
+                            "AwayTeamID",
+                            "AwayYouthTeamID",
+                        ],
+                    )
+
+                    home_label = team_name_by_id.get(home_id) or (
+                        f"ID {home_id}" if home_id else "Local"
+                    )
+                    away_label = team_name_by_id.get(away_id) or (
+                        f"ID {away_id}" if away_id else "Visitante"
+                    )
+
+                    if dt_raw:
+                        parsed_dt = None
+                        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+                            try:
+                                parsed_dt = datetime.strptime(dt_raw, fmt)
+                                break
+                            except ValueError:
+                                continue
+                        if parsed_dt:
+                            day_label = parsed_dt.strftime("%A")
+                            hour_label = f"{parsed_dt.hour:02d}:00"
+                            slot_label = f"{day_label} · {hour_label}"
+                            day_counts[day_label] += 1
+                            hour_counts[hour_label] += 1
+                            slot_counts[slot_label] += 1
+
+                    match_rows.append(
+                        {
+                            "Fecha / Hora": dt_raw or "N/D",
+                            "Local": home_label,
+                            "Visitante": away_label,
+                            "Estado": status,
+                        }
+                    )
+
+                if slot_counts:
+                    st.markdown("**Franjas más frecuentes registradas en la liga (día + hora):**")
+                    top_slots = [
+                        {"Franja (Día · Hora)": slot, "Partidos": count}
+                        for slot, count in slot_counts.most_common(10)
+                    ]
+                    st.dataframe(top_slots, use_container_width=True)
+
+                    c_left, c_right = st.columns(2)
+                    with c_left:
+                        st.markdown("**Distribución por día:**")
+                        st.bar_chart(dict(day_counts))
+                    with c_right:
+                        st.markdown("**Distribución por hora:**")
+                        st.bar_chart(dict(sorted(hour_counts.items())))
+
+                if match_rows:
+                    with st.expander(f"Ver partidos listados ({len(match_rows)})"):
+                        st.dataframe(match_rows, use_container_width=True)
+
+            st.divider()
+            st.subheader("🔎 Rastreo de juveniles en plantillas de la liga")
+            only_young = st.checkbox(
+                "Mostrar primero juveniles más jóvenes (posibles incorporaciones recientes)",
+                value=True,
+            )
+
+            if st.button("Inspeccionar juveniles de las academias de la liga"):
+                roster_rows = []
+                for row in yl_teams:
+                    team_id_str = str(row.get("ID Academia") or "").strip()
+                    team_label = row.get("Academia")
+                    if not team_id_str.isdigit():
+                        continue
+                    try:
+                        xml_players = chpp.request(
+                            file="youthplayerlist", youthTeamId=int(team_id_str)
+                        )
+                        for p in xml_players.findall(".//YouthPlayer"):
+                            fname = _first_text(p, ["FirstName"])
+                            lname = _first_text(p, ["LastName"])
+                            pname = f"{fname} {lname}".strip() or _first_text(
+                                p, ["Name", "YouthPlayerName"]
+                            )
+                            age_str = _first_text(p, ["Age", "AgeYears", "PlayerAge"])
+                            days_str = _first_text(p, ["AgeDays", "Days"])
+
+                            age_num = int(age_str) if age_str.isdigit() else None
+                            days_num = int(days_str) if days_str.isdigit() else None
+                            total_days = (
+                                age_num * 112 + days_num
+                                if (age_num is not None and days_num is not None)
+                                else 999999
+                            )
+
+                            roster_rows.append(
+                                {
+                                    "Academia": team_label,
+                                    "Juvenil": pname,
+                                    "Edad": age_num if age_num is not None else (age_str or "N/D"),
+                                    "Días": days_num if days_num is not None else (days_str or "N/D"),
+                                    "Días totales": total_days if total_days != 999999 else None,
+                                }
+                            )
+                    except Exception:
+                        continue
+
+                if roster_rows:
+                    if only_young:
+                        roster_rows.sort(
+                            key=lambda r: (
+                                r["Días totales"] if r["Días totales"] is not None else 999999
+                            )
+                        )
+                    st.dataframe(roster_rows, use_container_width=True)
+
+            st.divider()
+            with st.expander("🛠️ Ver estructura real del XML (1 partido y 1 juvenil)"):
+                try:
+                    fix_xml = chpp.request(file="youthleaguefixtures", youthLeagueId=yl_id)
+                    m0 = fix_xml.
