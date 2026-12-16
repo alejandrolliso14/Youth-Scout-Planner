@@ -296,7 +296,44 @@ with tab2:
                 st.info("No se encontraron equipos listados en esta liga juvenil.")
 
             st.divider()
-            st.subheader("⏱️ Explorador de franjas horarias y actividad en la liga")
+            st.subheader("⏱️ Explorador de franjas horarias y actividad en la liga")    st.divider()
+    with st.expander("🛠️ Ver estructura real del XML (1 partido y 1 juvenil)"):
+        if yl_input.isdigit():
+            try:
+                fix_xml = chpp.request(file="youthleaguefixtures", youthLeagueId=int(yl_input))
+                m0 = fix_xml.find(".//Match")
+                st.write("Primer partido (etiquetas y atributos):")
+                st.code(
+                    {
+                        c.tag: {
+                            "text": (c.text or "").strip(),
+                            "attrib": c.attrib,
+                            "subtags": {sc.tag: (sc.text or "").strip() for sc in c},
+                        }
+                        for c in (m0 or [])
+                    },
+                    language="python",
+                )
+            except Exception as e:
+                st.error(f"Error en fixture: {e}")
+
+            if yl_teams:
+                tid0 = str(yl_teams[0].get("ID Academia") or "").strip()
+                if tid0.isdigit():
+                    try:
+                        pl_xml = chpp.request(file="youthplayerlist", youthTeamId=int(tid0))
+                        p0 = pl_xml.find(".//YouthPlayer")
+                        st.write("Primer juvenil (etiquetas y atributos):")
+                        st.code(
+                            {
+                                "player_attrib": p0.attrib if p0 is not None else {},
+                                "fields": {c.tag: (c.text or "").strip() for c in (p0 or [])},
+                            },
+                            language="python",
+                        )
+                    except Exception as e:
+                        st.error(f"Error en youthplayerlist: {e}")
+
 
             if st.button("Analizar calendario y franjas de la liga juvenil"):
                 xml_fix = chpp.request(file="youthleaguefixtures", youthLeagueId=yl_id)
