@@ -110,104 +110,38 @@ except Exception as e_auth:
 
 st.title("⚽ Youth Scout Planner")
 
-# --- GESTOR DE ACADEMIAS PROPIAS (SIN chpp.user() NI chpp.team()) ---
-academies_cfg_path = Path("academias_propias.json")
-saved_academies = _load_json(academies_cfg_path, [])
-
-secret_default_yid = (
-    _get_secret("YOUTH_TEAM_ID")
-    or _get_secret("HATTRICK_YOUTH_TEAM_ID")
-    or ""
-).strip()
-
-if secret_default_yid and not any(
-    str(item.get("youth_id")) == secret_default_yid
-    for item in saved_academies
-):
-    saved_academies.insert(
-        0,
-        {
-            "youth_id": secret_default_yid,
-            "label": "Academia Principal",
-            "country": "España",
-        },
+# --- CARGA AUTOMÁTICA DE EQUIPO Y ACADEMIA ---
+try:
+    team = chpp.team()
+except Exception as e_team:
+    st.error(
+        "Error al cargar los datos de CHPP. Si aparece `401` (`Please check your credentials scope`), "
+        "regenera el token OAuth en Hattrick marcando todos los permisos (scopes) y actualízalo en `st.secrets`."
     )
-    _save_json(academies_cfg_path, saved_academies)
+    st.exception(e_team)
+    st.stop()
 
-with st.sidebar.expander("➕ Añadir academia (España / Camerún / Gibraltar)"):
-    new_yid = st.text_input("Youth Team ID", key="sidebar_new_yid")
-    new_label = st.text_input(
-        "Nombre / Etiqueta (ej. Camerún)", key="sidebar_new_label"
-    )
-    new_country = st.text_input(
-        "País / Liga (ej. Camerún)",
-        value="Camerún",
-        key="sidebar_new_country",
-    )
-    if st.button("Guardar academia", key="sidebar_btn_save_yid"):
-        clean_yid = new_yid.strip()
-        if clean_yid:
-            clean_label = new_label.strip() or f"Academia {clean_yid}"
-            clean_country = new_country.strip() or "País"
-            updated_ac = [
-                item
-                for item in saved_academies
-                if str(item.get("youth_id")) != clean_yid
-            ]
-            updated_ac.append(
-                {
-                    "youth_id": clean_yid,
-                    "label": clean_label,
-                    "country": clean_country,
-                }
-            )
-            _save_json(academies_cfg_path, updated_ac)
-            st.rerun()
-
-if saved_academies:
-    ac_labels = [
-        f"{item.get('label')} ({item.get('country', 'País')}) · YID {item.get('youth_id')}"
-        for item in saved_academies
-    ]
-    sel_ac_idx = st.sidebar.selectbox(
-        "🌍 Academia / País activo",
-        range(len(ac_labels)),
-        format_func=lambda idx: ac_labels[idx],
-        key="sidebar_active_academy_idx",
-    )
-    active_ac_cfg = saved_academies[sel_ac_idx]
-    youth_id = str(active_ac_cfg.get("youth_id") or "").strip()
-    active_ac_label = str(active_ac_cfg.get("label") or f"Academia {youth_id}")
-    active_country = str(active_ac_cfg.get("country") or "País").strip()
+yt_attr = getattr(team, "youth_team", None)
+if callable(yt_attr):
+    try:
+        yt_resolved = yt_attr()
+        youth_id = getattr(yt_resolved, "id", None)
+    except Exception:
+        youth_id = getattr(team, "youth_team_id", None)
 else:
-    manual_direct_yid = st.sidebar.text_input(
-        "Introduce tu Youth Team ID",
-        value="",
-        key="sidebar_direct_yid_input",
-    ).strip()
-    if manual_direct_yid and st.sidebar.button(
-        "Usar este Youth Team ID", key="sidebar_btn_use_direct_yid"
-    ):
-        saved_academies = [
-            {
-                "youth_id": manual_direct_yid,
-                "label": "Academia Principal",
-                "country": "España",
-            }
-        ]
-        _save_json(academies_cfg_path, saved_academies)
-        st.rerun()
-    youth_id = manual_direct_yid
-    active_ac_label = "Academia"
-    active_country = "País"
+    youth_id = getattr(yt_attr, "id", None) or getattr(
+        team, "youth_team_id", None
+    )
 
-active_ac_key = youth_id or "default"
-history_filename = f"historial_academia_{active_ac_key}.json"
+active_team_id = str(getattr(team, "id", "default"))
+active_league_obj = getattr(team, "league", None)
+active_league_id = getattr(active_league_obj, "id", None)
+active_league_name = getattr(active_league_obj, "name", "País actual")
+history_filename = f"historial_academia_{active_team_id}.json"
 
-st.sidebar.markdown("---")
-st.sidebar.caption(f"Academia activa: **{active_ac_label}**")
-st.sidebar.caption(f"País / Referencia: **{active_country}**")
-st.sidebar.caption(f"Youth Team ID: **{youth_id or 'Pendiente'}**")
+st.sidebar.caption(f"Equipo: **{getattr(team, 'name', active_team_id)}**")
+st.sidebar.caption(f"Liga / País: **{active_league_name}**")
+st.sidebar.caption(f"Youth Team ID: **{youth_id or 'No disponible'}**")
 
 tab1, tab2, tab3 = st.tabs(
     [
@@ -223,9 +157,7 @@ with tab1:
     history_data = _load_json(log_path, [])
 
     if not youth_id:
-        st.info(
-            "Introduce tu **Youth Team ID** en la barra lateral para cargar tu academia y registrar altas."
-        )
+        st.info("Sin academia juvenil activa en este equipo.")
     else:
         try:
             yt = chpp.youth_team(int(youth_id))
@@ -237,18 +169,18 @@ with tab1:
             default_region = c_reg.selectbox(
                 "Región de búsqueda actual",
                 REGIONS_ES,
-                key=f"scout_default_region_{active_ac_key}",
+                key=f"scout_default_region_{active_team_id}",
             )
             default_crit = c_crit.selectbox(
                 "Criterio / posición actual",
                 CRITERIA_OPTIONS,
-                key=f"scout_default_crit_{active_ac_key}",
+                key=f"scout_default_crit_{active_team_id}",
             )
             if default_crit == "Otro / Personalizado":
                 active_crit = (
                     c_extra.text_input(
                         "Especifica criterio",
-                        key=f"scout_custom_crit_{active_ac_key}",
+                        key=f"scout_custom_crit_{active_team_id}",
                     ).strip()
                     or "Otro / Personalizado"
                 )
@@ -342,7 +274,7 @@ with tab1:
                     sel_key = st.selectbox(
                         "Selecciona juvenil del historial",
                         list(labels_map.keys()),
-                        key=f"edit_hist_player_sel_{active_ac_key}",
+                        key=f"edit_hist_player_sel_{active_team_id}",
                     )
                     target_item = labels_map[sel_key]
 
@@ -364,18 +296,18 @@ with tab1:
                         "Región",
                         reg_choices,
                         index=reg_choices.index(cur_reg),
-                        key=f"edit_hist_reg_{active_ac_key}",
+                        key=f"edit_hist_reg_{active_team_id}",
                     )
                     new_crit = e2.selectbox(
                         "Criterio",
                         crit_choices,
                         index=crit_choices.index(cur_crit),
-                        key=f"edit_hist_crit_{active_ac_key}",
+                        key=f"edit_hist_crit_{active_team_id}",
                     )
 
                     if st.button(
                         "Guardar cambios en este registro",
-                        key=f"btn_save_hist_{active_ac_key}",
+                        key=f"btn_save_hist_{active_team_id}",
                     ):
                         target_item["Región"] = new_reg
                         target_item["Criterio"] = new_crit
@@ -389,115 +321,158 @@ with tab1:
             st.warning(f"Error en academia: {e}")
 
 
-# --- PESTAÑA 2: OJEADORES Y LLAMADAS ---
+# --- PESTAÑA 2: OJEADORES Y VENTANA SEMANAL ---
 with tab2:
     st.subheader("🔎 Ojeadores y Ventana Semanal")
     st.info(
-        "En Hattrick puedes llamar a tus ojeadores una vez por semana a partir del **sábado a las 02:00**."
+        "En Hattrick las llamadas a ojeadores se habilitan una vez por semana a partir del **sábado a las 02:00**."
     )
-
     hist_t2 = _load_json(Path(history_filename), [])
     if hist_t2:
-        st.caption(f"Últimos movimientos registrados en {active_ac_label}:")
+        st.caption("Últimas altas detectadas en tu historial:")
         st.dataframe(list(reversed(hist_t2[-15:])), use_container_width=True)
     else:
-        st.caption("Aún no hay registros de llamadas/altas en esta academia.")
+        st.caption("Aún no hay registros en el historial.")
 
 
-# --- PESTAÑA 3: RADAR NACIONAL DE ACADEMIAS (POR LISTA DE YOUTH IDS) ---
+# --- PESTAÑA 3: RADAR NACIONAL AUTOMÁTICO ---
 with tab3:
-    safe_country_slug = (
-        "".join(
-            ch if ch.isalnum() else "_" for ch in active_country.lower()
-        ).strip("_")
-        or "pais"
-    )
-    st.subheader(f"📡 Radar Nacional de Academias — {active_country}")
+    st.subheader(f"📡 Radar Nacional de Academias ({active_league_name})")
     st.caption(
-        "Añade los Youth Team IDs de las academias que quieras monitorizar en este país "
-        "(ideal para Camerún con ~100 equipos o Gibraltar) y escanea instantáneas para detectar "
+        "Descubre automáticamente academias de la liga/país y escanea instantáneas para detectar "
         "picos tras el sábado 02:00 y franjas con menos altas."
     )
 
-    radar_pool_path = Path(f"radar_pool_{safe_country_slug}.json")
-    radar_snap_path = Path(f"radar_snap_{safe_country_slug}.json")
+    radar_cache_path = Path(
+        f"radar_academias_{active_league_id or active_team_id}.json"
+    )
+    radar_snap_path = Path(
+        f"radar_snapshot_{active_league_id or active_team_id}.json"
+    )
 
-    radar_pool = _load_json(radar_pool_path, [])
+    cached_academies = _load_json(radar_cache_path, [])
     snap_state = _load_json(
         radar_snap_path,
         {"known_players": {}, "events": [], "last_scan": None},
     )
 
-    with st.expander("📋 Gestionar lista de academias a escanear en este país"):
-        bulk_ids_text = st.text_area(
-            "Pega Youth Team IDs (separados por comas, espacios o saltos de línea)",
-            placeholder="Ej. 123456, 789012\n345678",
-            key=f"radar_bulk_ids_{safe_country_slug}",
-        )
-        col_p1, col_p2 = st.columns(2)
-        if col_p1.button(
-            "Añadir IDs a la lista",
-            key=f"btn_add_radar_ids_{safe_country_slug}",
-        ):
-            tokens = [
-                tok.strip()
-                for tok in bulk_ids_text.replace(",", "\n").splitlines()
-                if tok.strip().isdigit()
-            ]
-            existing_set = {
-                str(x.get("youth_id")) for x in radar_pool if x.get("youth_id")
-            }
-            added_n = 0
-            for tk in tokens:
-                if tk not in existing_set:
-                    existing_set.add(tk)
-                    radar_pool.append(
-                        {"youth_id": tk, "region": "Sin especificar"}
-                    )
-                    added_n += 1
-            _save_json(radar_pool_path, radar_pool)
-            st.success(f"Añadidos {added_n} IDs nuevos a {active_country}.")
-            st.rerun()
-
-        if col_p2.button(
-            "Limpiar lista de academias",
-            key=f"btn_clear_radar_ids_{safe_country_slug}",
-        ):
-            radar_pool = []
-            _save_json(radar_pool_path, radar_pool)
-            st.rerun()
-
-        if radar_pool:
-            st.caption(
-                f"Academias configuradas en {active_country}: **{len(radar_pool)}**"
-            )
-            st.dataframe(radar_pool, use_container_width=True)
-
-    c_s1, c_s2 = st.columns([2, 2])
-    run_radar_scan = c_s1.button(
-        "📡 Escanear pulso ahora",
-        key=f"btn_run_radar_{safe_country_slug}",
+    c_r1, c_r2, c_r3 = st.columns([2, 2, 2])
+    discover_btn = c_r1.button(
+        "1. Descubrir academias automáticamente",
+        key=f"btn_discover_{active_league_id or active_team_id}",
     )
-    max_radar_items = c_s2.number_input(
-        "Máximo de academias por escaneo",
-        min_value=1,
+    scan_btn = c_r2.button(
+        "2. Escanear pulso ahora",
+        key=f"btn_scan_{active_league_id or active_team_id}",
+    )
+    max_scan = c_r3.number_input(
+        "Límite de academias por escaneo",
+        min_value=10,
         max_value=250,
         value=120,
-        key=f"radar_limit_{safe_country_slug}",
+        step=10,
+        key=f"radar_max_scan_{active_league_id or active_team_id}",
     )
 
+    if discover_btn:
+        if not active_league_id:
+            st.warning("No se pudo determinar el ID de liga/país.")
+        else:
+            with st.spinner("Descubriendo academias automáticamente..."):
+                discovered = []
+                seen_yids = set()
+                try:
+                    wd = chpp.world_details(league_id=active_league_id)
+                    leagues_list = getattr(wd, "leagues", None)
+                    if callable(leagues_list):
+                        leagues_list = leagues_list()
+                    target_league = leagues_list[0] if leagues_list else None
+
+                    num_levels = int(
+                        getattr(target_league, "number_of_levels", 3) or 3
+                    )
+                    unit_ids = []
+                    for lvl in range(1, min(num_levels + 1, 6)):
+                        try:
+                            llu = chpp.league_levels(
+                                league_id=active_league_id, league_level=lvl
+                            )
+                            units = getattr(llu, "league_level_units", None)
+                            if callable(units):
+                                units = units()
+                            for u in units or []:
+                                uid = getattr(u, "id", None)
+                                if uid:
+                                    unit_ids.append(uid)
+                        except Exception:
+                            continue
+
+                    prog = st.progress(0.0)
+                    total_u = max(len(unit_ids), 1)
+                    for idx_u, uid in enumerate(unit_ids):
+                        try:
+                            l_details = chpp.league_details(
+                                league_level_unit_id=uid
+                            )
+                            t_list = getattr(l_details, "teams", None)
+                            if callable(t_list):
+                                t_list = t_list()
+                            for tm in t_list or []:
+                                tid = getattr(tm, "id", None)
+                                if not tid:
+                                    continue
+                                try:
+                                    t_full = chpp.team(tid)
+                                    yt_f = getattr(t_full, "youth_team", None)
+                                    yid_f = getattr(
+                                        yt_f, "id", None
+                                    ) or getattr(
+                                        t_full, "youth_team_id", None
+                                    )
+                                    reg_f = getattr(
+                                        getattr(t_full, "region", None),
+                                        "name",
+                                        "Desconocida",
+                                    )
+                                    if yid_f and str(yid_f) not in seen_yids:
+                                        seen_yids.add(str(yid_f))
+                                        discovered.append(
+                                            {
+                                                "youth_id": str(yid_f),
+                                                "team_name": getattr(
+                                                    t_full,
+                                                    "name",
+                                                    f"Team {tid}",
+                                                ),
+                                                "region": reg_f,
+                                            }
+                                        )
+                                except Exception:
+                                    continue
+                        except Exception:
+                            pass
+                        prog.progress((idx_u + 1) / total_u)
+
+                    cached_academies = discovered
+                    _save_json(radar_cache_path, cached_academies)
+                    st.success(
+                        f"Detectadas {len(cached_academies)} academias en {active_league_name}."
+                    )
+                except Exception as e_disc:
+                    st.warning(f"Error al descubrir academias: {e_disc}")
+
     st.caption(
-        f"Academias en lista: **{len(radar_pool)}** | "
+        f"Academias detectadas: **{len(cached_academies)}** | "
         f"Último escaneo: **{snap_state.get('last_scan') or 'Nunca'}**"
     )
 
-    if run_radar_scan:
-        if not radar_pool:
+    if scan_btn:
+        if not cached_academies:
             st.warning(
-                "Primero añade uno o más Youth Team IDs en el desplegable superior."
+                "Primero pulsa '1. Descubrir academias automáticamente'."
             )
         else:
-            target_batch = radar_pool[: int(max_radar_items)]
+            to_scan = cached_academies[: int(max_scan)]
             now_scan_dt = datetime.now()
             now_scan_str = now_scan_dt.strftime("%Y-%m-%d %H:%M")
             known_p = snap_state.get("known_players", {})
@@ -505,45 +480,36 @@ with tab3:
             is_first_baseline = len(known_p) == 0
             new_detected = 0
 
-            with st.spinner(
-                f"Escaneando {len(target_batch)} academias..."
-            ):
-                prog = st.progress(0.0)
-                for idx_ac, ac_item in enumerate(target_batch):
-                    yid_val = str(ac_item.get("youth_id", "")).strip()
-                    reg_val = str(
-                        ac_item.get("region", "Sin especificar")
-                    ).strip()
-                    if yid_val.isdigit():
-                        try:
-                            yt_obj = chpp.youth_team(int(yid_val))
-                            pl_fn = getattr(yt_obj, "players", None)
-                            pl_list = (
-                                pl_fn() if callable(pl_fn) else (pl_fn or [])
-                            )
-                            for p_item in pl_list:
-                                pid_s = str(
-                                    getattr(p_item, "id", "")
-                                ).strip()
-                                if pid_s and pid_s not in known_p:
-                                    known_p[pid_s] = now_scan_str
-                                    if not is_first_baseline:
-                                        new_detected += 1
-                                        events_list.append(
-                                            {
-                                                "Detectado": now_scan_str,
-                                                "Hora": f"{now_scan_dt.hour:02d}:00",
-                                                "Día": now_scan_dt.strftime(
-                                                    "%A"
-                                                ),
-                                                "YouthID": yid_val,
-                                                "Región": reg_val,
-                                                "PlayerID": pid_s,
-                                            }
-                                        )
-                        except Exception:
-                            pass
-                    prog.progress((idx_ac + 1) / max(len(target_batch), 1))
+            with st.spinner(f"Escaneando {len(to_scan)} academias..."):
+                s_prog = st.progress(0.0)
+                for i_ac, ac in enumerate(to_scan):
+                    yid_s = ac.get("youth_id")
+                    reg_s = ac.get("region", "Desconocida")
+                    try:
+                        yt_obj = chpp.youth_team(int(yid_s))
+                        pl_s = getattr(yt_obj, "players", None)
+                        pl_s = pl_s() if callable(pl_s) else (pl_s or [])
+                        for p_item in pl_s:
+                            pid_s = str(getattr(p_item, "id", "")).strip()
+                            if pid_s and pid_s not in known_p:
+                                known_p[pid_s] = now_scan_str
+                                if not is_first_baseline:
+                                    new_detected += 1
+                                    events_list.append(
+                                        {
+                                            "Detectado": now_scan_str,
+                                            "Hora": f"{now_scan_dt.hour:02d}:00",
+                                            "Día": now_scan_dt.strftime("%A"),
+                                            "Región": reg_s,
+                                            "Academia": ac.get(
+                                                "team_name", yid_s
+                                            ),
+                                            "PlayerID": pid_s,
+                                        }
+                                    )
+                    except Exception:
+                        pass
+                    s_prog.progress((i_ac + 1) / max(len(to_scan), 1))
 
             snap_state["known_players"] = known_p
             snap_state["events"] = events_list
@@ -553,11 +519,11 @@ with tab3:
             if is_first_baseline:
                 st.info(
                     f"Línea base guardada con {len(known_p)} juveniles activos. "
-                    "Los siguientes escaneos detectarán las altas nuevas con hora y día."
+                    "Los siguientes escaneos detectarán las altas nuevas con su hora."
                 )
             else:
                 st.success(
-                    f"Escaneo finalizado: **{new_detected}** altas nuevas detectadas."
+                    f"Escaneo completado: **{new_detected}** altas nuevas detectadas."
                 )
 
     events_recorded = snap_state.get("events", [])
@@ -566,6 +532,7 @@ with tab3:
     if events_recorded:
         ev_times = []
         ev_hours = Counter({f"{h:02d}:00": 0 for h in range(24)})
+        ev_regions = Counter()
         for ev in events_recorded:
             try:
                 dt_e = datetime.strptime(ev["Detectado"], "%Y-%m-%d %H:%M")
@@ -573,27 +540,42 @@ with tab3:
                 ev_hours[f"{dt_e.hour:02d}:00"] += 1
             except Exception:
                 pass
+            ev_regions[ev.get("Región", "Desconocida")] += 1
 
         hrs_idle = (
             round((now_dt - max(ev_times)).total_seconds() / 3600.0, 1)
             if ev_times
             else None
         )
-        m1, m2, m3 = st.columns(3)
-        m1.metric(
-            "Horas sin altas detectadas",
+        m_a, m_b, m_c = st.columns(3)
+        m_a.metric(
+            "Horas sin altas en el país",
             f"{hrs_idle} h" if hrs_idle is not None else "N/D",
         )
-        m2.metric("Altas nuevas post-base", len(events_recorded))
-        m3.metric("Academias en lista", len(radar_pool))
+        m_b.metric("Altas nuevas capturadas (post-base)", len(events_recorded))
+        m_c.metric("Academias monitorizadas", len(cached_academies))
 
-        st.caption("Altas nuevas detectadas por franja horaria:")
+        st.caption("Altas nuevas detectadas en el país por franja horaria:")
         st.bar_chart(dict(ev_hours))
-        st.dataframe(
-            list(reversed(events_recorded[-25:])), use_container_width=True
-        )
+
+        col_er1, col_er2 = st.columns(2)
+        with col_er1:
+            st.caption("Altas detectadas por región del país")
+            st.dataframe(
+                [
+                    {"Región": r, "Altas": c}
+                    for r, c in ev_regions.most_common()
+                ],
+                use_container_width=True,
+            )
+        with col_er2:
+            st.caption("Últimas altas detectadas en el país")
+            st.dataframe(
+                list(reversed(events_recorded[-25:])),
+                use_container_width=True,
+            )
     else:
         st.info(
-            "Aún no hay altas nuevas post-base en este radar. Añade IDs de academias y pulsa "
-            "'Escanear pulso ahora' (haz una captura inicial y luego compara tras el sábado 02:00)."
+            "Aún no hay altas nuevas post-base. Pulsa '1. Descubrir academias automáticamente' y luego "
+            "'2. Escanear pulso ahora' (repítelo tras el sábado 02:00 y en distintas horas)."
         )
