@@ -159,6 +159,18 @@ tab1, tab2, tab3 = st.tabs(
 )
 
 with tab1:
+    import json
+    from pathlib import Path
+
+    log_path = Path("historial_academia.json")
+    if log_path.exists():
+        try:
+            history_data = json.loads(log_path.read_text(encoding="utf-8"))
+        except Exception:
+            history_data = []
+    else:
+        history_data = []
+
     if not youth_id:
         st.info("Sin academia juvenil activa.")
     else:
@@ -167,30 +179,91 @@ with tab1:
             st.subheader(f"Academia: {yt.name} (ID: {yt.id})")
             pl_fn = getattr(yt, "players", None)
             players = pl_fn() if callable(pl_fn) else (pl_fn or [])
-            if players:
-                st.dataframe(
-                    [
-                        {
-                            "ID": getattr(p, "id", ""),
-                            "Nombre": (
-                                f"{getattr(p, 'first_name', '') or ''} "
-                                f"{getattr(p, 'last_name', '') or ''}"
-                            ).strip()
-                            or getattr(p, "name", "N/D"),
-                            "Edad": getattr(p, "age", ""),
-                            "Días": getattr(p, "age_days", ""),
-                            "Especialidad": getattr(
-                                p, "specialty", "Ninguna"
-                            ),
+
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+            known_by_id = {
+                str(item.get("ID")): item
+                for item in history_data
+                if item.get("ID") is not None
+            }
+            current_ids = set()
+            new_count = 0
+
+            current_rows = []
+            for p in players:
+                pid = str(getattr(p, "id", "")).strip()
+                pname = (
+                    f"{getattr(p, 'first_name', '') or ''} "
+                    f"{getattr(p, 'last_name', '') or ''}"
+                ).strip() or getattr(p, "name", "N/D")
+                age_val = getattr(p, "age", "")
+                days_val = getattr(p, "age_days", "")
+                spec_val = getattr(p, "specialty", "Ninguna")
+
+                current_rows.append(
+                    {
+                        "ID": pid,
+                        "Nombre": pname,
+                        "Edad": age_val,
+                        "Días": days_val,
+                        "Especialidad": spec_val,
+                    }
+                )
+
+                if pid:
+                    current_ids.add(pid)
+                    if pid not in known_by_id:
+                        entry = {
+                            "ID": pid,
+                            "Nombre": pname,
+                            "Detectado": now_str,
+                            "Edad al detectar": age_val,
+                            "Días al detectar": days_val,
+                            "Especialidad": spec_val,
+                            "Estado": "En plantilla",
+                            "Notas ojeador": "",
                         }
-                        for p in players
-                    ],
+                        history_data.append(entry)
+                        known_by_id[pid] = entry
+                        new_count += 1
+                    else:
+                        known_by_id[pid]["Estado"] = "En plantilla"
+
+            for item in history_data:
+                if str(item.get("ID")) not in current_ids and item.get("Estado") == "En plantilla":
+                    item["Estado"] = "Fuera de plantilla"
+
+            try:
+                log_path.write_text(
+                    json.dumps(history_data, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            except Exception as e_save:
+                st.caption(f"Nota: no se pudo escribir el archivo local ({e_save}).")
+
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Juveniles actuales", len(current_rows))
+            m2.metric("Altas nuevas en esta carga", new_count)
+            m3.metric("Total registrados en historial", len(history_data))
+
+            if current_rows:
+                st.dataframe(current_rows, use_container_width=True)
+            else:
+                st.info("No hay juveniles en la plantilla.")
+
+            st.divider()
+            st.subheader("🕒 Registro automático de altas detectadas")
+            if history_data:
+                st.dataframe(
+                    list(reversed(history_data)),
                     use_container_width=True,
                 )
             else:
-                st.info("No hay juveniles en la plantilla.")
+                st.info("Aún no hay altas registradas.")
+
         except Exception as e:
             st.warning(f"Error en academia: {e}")
+
 with tab2:
     st.subheader("🏆 Liga Juvenil y franjas de actividad")
     yl_input = st.text_input("ID de Liga Juvenil", value="385782").strip()
