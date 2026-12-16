@@ -681,3 +681,73 @@ with tab3:
             )
         else:
             st.info("Sin criterios registrados aún.")
+                st.divider()
+    st.subheader("🎯 Evaluador rápido antes de llamar a ojeadores")
+
+    eval_regions = [
+        "Andalucía",
+        "Aragón",
+        "Asturias",
+        "Barcelona",
+        "Canarias",
+        "Cantabria",
+        "Castilla y León",
+        "Castilla-La Mancha",
+        "Catalunya",
+        "Ceuta y Melilla",
+        "Comunitat Valenciana",
+        "Euskadi",
+        "Extremadura",
+        "Galicia",
+        "Illes Balears",
+        "La Rioja",
+        "Madrid",
+        "Murcia",
+        "Navarra",
+        "Sin especificar",
+    ]
+    eval_criteria = [
+        "Cualquier tipo de jugador",
+        "Portero",
+        "Defensa",
+        "Defensa lateral",
+        "Mediocampo",
+        "Extremo",
+        "Delantero",
+    ]
+
+    ev_c1, ev_c2, ev_c3 = st.columns(3)
+    target_hour = ev_c1.selectbox(
+        "Hora objetivo a evaluar",
+        [f"{h:02d}:00" for h in range(24)],
+        index=now_dt.hour,
+        key="eval_target_hour",
+    )
+    target_reg = ev_c2.selectbox(
+        "Región prevista",
+        eval_regions,
+        key="eval_target_reg",
+    )
+    target_crit = ev_c3.selectbox(
+        "Criterio / posición prevista",
+        eval_criteria,
+        key="eval_target_crit",
+    )
+
+    hour_hits = hour_counts.get(target_hour, 0)
+    reg_hits = region_counts.get(target_reg, 0)
+    crit_hits = crit_counts.get(target_crit, 0)
+
+    if hour_hits == 0:
+        slot_verdict = "Hueco libre en tu historial (0 registros a esa hora)"
+    elif hour_hits == 1:
+        slot_verdict = "Actividad baja en tu historial (1 registro a esa hora)"
+    else:
+        slot_verdict = f"Franja con movimiento registrado ({hour_hits} registros a esa hora)"
+
+    st.info(
+        f"**Evaluación para {target_hour}** · {slot_verdict}\n\n"
+        f"- **Región ({target_reg}):** {reg_hits} registro(s) previo(s) en tu log.\n"
+        f"- **Criterio ({target_crit}):** {crit_hits} registro(s) previo(s) en tu log."
+    )
+
