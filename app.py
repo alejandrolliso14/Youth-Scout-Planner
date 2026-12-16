@@ -7,13 +7,12 @@ APP_URL = "https://youth-scout-planner-yxn5hmoxsddaxuhv5fuqee.streamlit.app"
 
 st.set_page_config(page_title="Youth Scout Planner", page_icon="⚽", layout="wide")
 st.title("⚽ Youth Scout Planner")
-st.caption("Planificador web de ojeadores, academias juveniles y actividad regional vía Hattrick CHPP.")
+st.caption("Planificador de ojeadores, academias juveniles y actividad regional vía CHPP.")
 
-consumer_key = st.secrets.get("CHPP_CONSUMER_KEY", "").strip()
-consumer_secret = st.secrets.get("CHPP_CONSUMER_SECRET", "").strip()
-
-if not consumer_key or not consumer_secret:
-    st.error("Faltan las credenciales CHPP en los Secrets del servidor.")
+ck = st.secrets.get("CHPP_CONSUMER_KEY", "").strip()
+cs = st.secrets.get("CHPP_CONSUMER_SECRET", "").strip()
+if not ck or not cs:
+    st.error("Faltan credenciales CHPP en Secrets.")
     st.stop()
 
 
@@ -33,21 +32,21 @@ def _val(elem, *tags):
 
 
 @st.cache_resource
-def get_token_store():
+def get_store():
     return {}
 
 
-token_store = get_token_store()
+store = get_store()
 qp = st.query_params
 rt = qp.get("oauth_token")
 rv = qp.get("oauth_verifier")
 
 if rt and rv and "access_token" not in st.session_state:
-    rs = token_store.pop(rt, None)
+    rs = store.pop(rt, None)
     if rs:
         try:
-            chpp = CHPP(consumer_key, consumer_secret)
-            toks = chpp.get_access_token(request_token=rt, request_token_secret=rs, code=rv)
+            c_oauth = CHPP(ck, cs)
+            toks = c_oauth.get_access_token(request_token=rt, request_token_secret=rs, code=rv)
             st.session_state["access_token"] = toks.get("key") or toks.get("oauth_token") or toks.get("access_token")
             st.session_state["access_secret"] = toks.get("secret") or toks.get("oauth_token_secret") or toks.get("access_token_secret")
             st.query_params.clear()
@@ -70,47 +69,47 @@ with st.sidebar:
 
     st.divider()
     st.header("Calculadora de Ojeadores")
-    num_scouts = st.slider("Número de ojeadores activos", 1, 3, 3)
-    st.selectbox("Búsqueda prioritaria", ["Cualquier jugador", "Portero", "Defensa", "Mediocampo", "Extremo", "Delantero"])
-    st.caption(f"Con {num_scouts} ojeador(es), revisa incorporaciones tras la actualización semanal.")
+    scouts = st.slider("Ojeadores activos", 1, 3, 3)
+    st.selectbox("Prioridad", ["Cualquier jugador", "Portero", "Defensa", "Mediocampo", "Extremo", "Delantero"])
+    st.caption(f"Con {scouts} ojeador(es), revisa llamadas tras la actualización semanal.")
 
 if not st.session_state.get("access_token"):
     if st.button("🔐 Iniciar sesión con Hattrick", type="primary"):
-        chpp = CHPP(consumer_key, consumer_secret)
-        auth = chpp.get_auth(callback_url=APP_URL)
+        c_login = CHPP(ck, cs)
+        auth = c_login.get_auth(callback_url=APP_URL)
         req_t = auth.get("request_token") or auth.get("oauth_token") or auth.get("key")
         req_s = auth.get("request_token_secret") or auth.get("oauth_token_secret") or auth.get("secret")
         if req_t and req_s:
-            token_store[req_t] = req_s
-        st.link_button("👉 Continuar a Hattrick para autorizar", auth["url"], type="primary")
+            store[req_t] = req_s
+        st.link_button("👉 Continuar a Hattrick", auth["url"], type="primary")
     st.stop()
 
 try:
-    chpp = CHPP(consumer_key, consumer_secret, st.session_state["access_token"], st.session_state["access_secret"])
+    chpp = CHPP(ck, cs, st.session_state["access_token"], st.session_state["access_secret"])
     team = chpp.team()
 except Exception as e:
     st.error(f"Error de autenticación: {e}")
     st.session_state.clear()
     st.stop()
 
-region_obj = getattr(team, "region", None)
-league_obj = getattr(team, "league", None)
-region_name = getattr(region_obj, "name", "N/D")
-region_id = getattr(region_obj, "id", None)
-league_name = getattr(league_obj, "name", "N/D")
-league_id = getattr(league_obj, "id", None)
+reg_obj = getattr(team, "region", None)
+lg_obj = getattr(team, "league", None)
+reg_name = getattr(reg_obj, "name", "N/D")
+reg_id = getattr(reg_obj, "id", None)
+lg_name = getattr(lg_obj, "name", "N/D")
+lg_id = getattr(lg_obj, "id", None)
 youth_id = getattr(team, "youth_team_id", None) or getattr(getattr(team, "youth_team", None), "id", None)
 
 c1, c2, c3 = st.columns(3)
 c1.metric("Equipo Senior", f"{team.name}", f"ID: {team.id}")
-c2.metric("Región", f"{region_name}", f"ID: {region_id or 'N/D'}")
-c3.metric("Liga", f"{league_name}", f"ID: {league_id or 'N/D'}")
+c2.metric("Región", f"{reg_name}", f"ID: {reg_id or 'N/D'}")
+c3.metric("Liga", f"{lg_name}", f"ID: {lg_id or 'N/D'}")
 
 tab1, tab2, tab3 = st.tabs(["🎓 Academia Juvenil", "🏆 Liga Juvenil", "🗺️ Análisis Regional"])
 
 with tab1:
     if not youth_id:
-        st.info("Este equipo no tiene academia juvenil activa.")
+        st.info("Sin academia juvenil activa.")
     else:
         try:
             yt = chpp.youth_team(youth_id)
@@ -134,45 +133,8 @@ with tab1:
             else:
                 st.info("No hay juveniles en la plantilla.")
         except Exception as e:
-            st.warning(f"Error cargando academia: {e}")
+            st.warning(f"Error en academia: {e}")
 
 with tab2:
     st.subheader("🏆 Liga Juvenil y franjas de actividad")
-    yl_input = st.text_input("ID de Liga Juvenil", value="385782").strip()
-
-    if yl_input.isdigit():
-        yl_id = int(yl_input)
-        try:
-            xml_yl = chpp.request(file="youthleaguedetails", youthLeagueId=yl_id)
-            yl_name = _val(xml_yl, "YouthLeagueName") or str(yl_id)
-            st.markdown(f"### Liga: {yl_name} (ID: `{yl_id}`)")
-
-            teams_data = []
-            names_by_id = {}
-            for t in xml_yl.findall(".//Team"):
-                tid = t.attrib.get("id") or _val(t, "YouthTeamID", "TeamID")
-                tname = _val(t, "YouthTeamName", "TeamName", "Name") or f"Academia {tid}"
-                if tid:
-                    names_by_id[str(tid)] = tname
-                teams_data.append({
-                    "ID Academia": tid,
-                    "Academia": tname,
-                    "Posición": _val(t, "Position"),
-                    "Puntos": _val(t, "Points"),
-                })
-
-            if teams_data:
-                st.dataframe(teams_data, use_container_width=True)
-
-            st.divider()
-            st.subheader("⏱️ Explorador de franjas horarias")
-            if st.button("Analizar calendario y franjas de la liga juvenil"):
-                xml_fix = chpp.request(file="youthleaguefixtures", youthLeagueId=yl_id)
-                day_c, hour_c, slot_c = Counter(), Counter(), Counter()
-                rows = []
-
-                for m in xml_fix.findall(".//Match"):
-                    dt_str = _val(m, "MatchDate", "Date")
-                    h_node = m.find(".//HomeTeam")
-                    a_node = m.find(".//AwayTeam")
-                    hid = (h_node.attrib.get("id") if h_node is not None else "") or _val(h_node, "Home
+    yl_input = st.text_input("ID de Liga Juvenil", value="385782
