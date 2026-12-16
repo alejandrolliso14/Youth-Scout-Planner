@@ -213,27 +213,79 @@ with tab2:
         )
     else:
         try:
+            from datetime import datetime
+
             yl_id = int(yl_input)
             xml_yl = chpp.request(file="youthleaguedetails", youthLeagueId=yl_id)
             yl_name = xml_yl.findtext(".//YouthLeagueName") or str(yl_id)
             st.markdown(f"### Liga: {yl_name} (ID: `{yl_id}`)")
 
             def _first_text(elem, paths):
+                if elem is None:
+                    return ""
                 for p in paths:
                     val = elem.findtext(p)
                     if val and val.strip():
                         return val.strip()
+                    found = elem.find(p)
+                    if found is not None:
+                        for attr_k in ("id", "ID", "value", "Value"):
+                            if found.attrib.get(attr_k):
+                                return str(found.attrib[attr_k]).strip()
                 return ""
 
+            def _find_team_label(match_elem, side):
+                # side: "Home" o "Away"
+                container = match_elem.find(f".//{side}Team")
+                if container is not None:
+                    tid = (
+                        container.attrib.get("id")
+                        or container.attrib.get("ID")
+                        or _first_text(container, [f"{side}YouthTeamID", "YouthTeamID", "TeamID", "ID"])
+                    )
+                    tname = (
+                        container.attrib.get("name")
+                        or container.attrib.get("Name")
+                        or _first_text(
+                            container,
+                            [f"{side}YouthTeamName", "YouthTeamName", "TeamName", "Name"],
+                        )
+                    )
+                    if tname:
+                        return tname
+                    if tid and tid in team_name_by_id:
+                        return team_name_by_id[tid]
+                    if tid:
+                        return f"{team_name_by_id.get(tid, 'Academia')} ({tid})"
+
+                fallback_id = _first_text(match_elem, [f"{side}TeamID", f"{side}YouthTeamID"])
+                if fallback_id in team_name_by_id:
+                    return team_name_by_id[fallback_id]
+                return fallback_id or ("Local" if side == "Home" else "Visitante")
+
             yl_teams = []
+            team_name_by_id = {}
             for t in xml_yl.findall(".//Team"):
-                team_id_val = _first_text(t, ["YouthTeamID", "TeamID", "ID"])
-                team_name_val = _first_text(
-                    t, ["YouthTeamName", "TeamName", "Name", "YouthLeagueTeamName"]
+                team_id_val = (
+                    t.attrib.get("id")
+                    or t.attrib.get("ID")
+                    or _first_text(t, ["YouthTeamID", "TeamID", "ID"])
                 )
+                team_name_val = (
+                    t.attrib.get("name")
+                    or t.attrib.get("Name")
+                    or _first_text(
+                        t, ["YouthTeamName", "TeamName", "Name", "YouthLeagueTeamName"]
+                    )
+                )
+                clean_name = team_name_val or (
+                    f"Academia {team_id_val}" if team_id_val else "Academia"
+                )
+                if team_id_val:
+                    team_name_by_id[str(team_id_val).strip()] = clean_name
                 yl_teams.append({
                     "ID Academia": team_id_val,
-                    "Academia": team_name_val or f"Academia {team_id_val}",
+                    "Academia": clean_name,
                     "Posición": _first_text(t, ["Position", "Rank"]),
                     "Puntos": _first_text(t, ["Points"]),
                 })
@@ -247,8 +299,6 @@ with tab2:
             st.subheader("⏱️ Explorador de franjas horarias y actividad en la liga")
 
             if st.button("Analizar calendario y franjas de la liga juvenil"):
-                from datetime import datetime
-
                 xml_fix = chpp.request(file="youthleaguefixtures", youthLeagueId=yl_id)
                 day_counts = Counter()
                 hour_counts = Counter()
@@ -257,32 +307,8 @@ with tab2:
 
                 for m in xml_fix.findall(".//Match"):
                     dt_raw = _first_text(m, ["MatchDate", "Date", "StartDate"])
-                    home_name = (
-                        _first_text(
-                            m,
-                            [
-                                ".//HomeTeam/HomeYouthTeamName",
-                                ".//HomeTeam/YouthTeamName",
-                                ".//HomeTeam/TeamName",
-                                ".//HomeTeam/Name",
-                                "HomeTeamName",
-                            ],
-                        )
-                        or f"ID {_first_text(m, ['.//HomeTeam/HomeYouthTeamID', './/HomeTeam/YouthTeamID', 'HomeTeamID'])}"
-                    )
-                    away_name = (
-                        _first_text(
-                            m,
-                            [
-                                ".//AwayTeam/AwayYouthTeamName",
-                                ".//AwayTeam/YouthTeamName",
-                                ".//AwayTeam/TeamName",
-                                ".//AwayTeam/Name",
-                                "AwayTeamName",
-                            ],
-                        )
-                        or f"ID {_first_text(m, ['.//AwayTeam/AwayYouthTeamID', './/AwayTeam/YouthTeamID', 'AwayTeamID'])}"
-                    )
+                    home_name = _find_team_label(m, "Home")
+                    away_name = _find_team_label(m, "Away")
                     status = _first_text(m, ["Status", "MatchStatus"])
 
                     if dt_raw:
@@ -303,8 +329,8 @@ with tab2:
 
                     match_rows.append({
                         "Fecha / Hora": dt_raw or "N/D",
-                        "Local": home_name.strip(),
-                        "Visitante": away_name.strip(),
+                        "Local": home_name,
+                        "Visitante": away_name,
                         "Estado": status,
                     })
 
@@ -332,12 +358,14 @@ with tab2:
 
             st.divider()
             st.subheader("🔎 Rastreo de juveniles en plantillas de la liga")
+            only_young = st.checkbox("Mostrar primero juveniles más jóvenes (posibles incorporaciones recientes)", value=True)
+
             if st.button("Inspeccionar juveniles de las academias de la liga"):
                 roster_rows = []
                 for row in yl_teams:
-                    tid = row.get("ID Academia")
+                    tid = str(row.get("ID Academia") or "").strip()
                     tname = row.get("Academia")
-                    if not tid or not str(tid).isdigit():
+                    if not tid or not tid.isdigit():
                         continue
                     try:
                         xml_players = chpp.request(file="youthplayerlist", youthTeamId=int(tid))
@@ -345,22 +373,30 @@ with tab2:
                             fname = _first_text(p, ["FirstName"])
                             lname = _first_text(p, ["LastName"])
                             pname = f"{fname} {lname}".strip() or _first_text(p, ["Name", "YouthPlayerName"])
-                            age = _first_text(p, ["Age"])
-                            days = _first_text(p, ["AgeDays"])
-                            arrival = _first_text(
-                                p, ["ArrivalDate", "JoinedDate", "CreateDate", "EntryDate", "ScoutDate"]
+                            age_str = _first_text(p, ["Age", "AgeYears", "PlayerAge"])
+                            days_str = _first_text(p, ["AgeDays", "Days"])
+
+                            age_num = int(age_str) if age_str.isdigit() else None
+                            days_num = int(days_str) if days_str.isdigit() else None
+                            total_days = (
+                                age_num * 112 + days_num
+                                if (age_num is not None and days_num is not None)
+                                else 999999
                             )
+
                             roster_rows.append({
                                 "Academia": tname,
                                 "Juvenil": pname,
-                                "Edad": age,
-                                "Días": days,
-                                "Fecha alta / registro": arrival or "No expuesta en XML",
+                                "Edad": age_num if age_num is not None else (age_str or "N/D"),
+                                "Días": days_num if days_num is not None else (days_str or "N/D"),
+                                "Días totales": total_days if total_days != 999999 else None,
                             })
                     except Exception:
                         continue
 
                 if roster_rows:
+                    if only_young:
+                        roster_rows.sort(key=lambda r: (r["Días totales"] if r["Días totales"] is not None else 999999))
                     st.dataframe(roster_rows, use_container_width=True)
                 else:
                     st.info("No se pudieron obtener plantillas juveniles públicas en esta liga.")
@@ -369,6 +405,7 @@ with tab2:
             st.error("Introduce un ID numérico válido para la liga juvenil.")
         except Exception as e:
             st.warning(f"No se pudo consultar la liga juvenil: {e}")
+
 
 
 
