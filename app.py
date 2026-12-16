@@ -603,7 +603,10 @@ with tab3:
             except ValueError:
                 continue
 
-        reg_val = str(rec.get("Región") or "Sin especificar").strip() or "Sin especificar"
+        reg_val = (
+            str(rec.get("Región") or "Sin especificar").strip()
+            or "Sin especificar"
+        )
         crit_val = (
             str(rec.get("Criterio") or "Cualquier tipo de jugador").strip()
             or "Cualquier tipo de jugador"
@@ -613,7 +616,9 @@ with tab3:
 
     if parsed_times:
         last_dt = max(parsed_times)
-        hours_since_last = round((now_dt - last_dt).total_seconds() / 3600.0, 1)
+        hours_since_last = round(
+            (now_dt - last_dt).total_seconds() / 3600.0, 1
+        )
         last_dt_label = last_dt.strftime("%Y-%m-%d %H:%M")
     else:
         hours_since_last = None
@@ -632,7 +637,9 @@ with tab3:
     if parsed_times:
         st.bar_chart(dict(hour_counts))
 
-        quiet_slots = sorted(hour_counts.items(), key=lambda kv: (kv[1], kv[0]))
+        quiet_slots = sorted(
+            hour_counts.items(), key=lambda kv: (kv[1], kv[0])
+        )
         st.caption(
             "Horas con menor registro en tu historial (candidatas a franja tranquila):"
         )
@@ -681,7 +688,8 @@ with tab3:
             )
         else:
             st.info("Sin criterios registrados aún.")
-                st.divider()
+
+    st.divider()
     st.subheader("🎯 Evaluador rápido antes de llamar a ojeadores")
 
     eval_regions = [
@@ -739,9 +747,13 @@ with tab3:
     crit_hits = crit_counts.get(target_crit, 0)
 
     if hour_hits == 0:
-        slot_verdict = "Hueco libre en tu historial (0 registros a esa hora)"
+        slot_verdict = (
+            "Hueco libre en tu historial (0 registros a esa hora)"
+        )
     elif hour_hits == 1:
-        slot_verdict = "Actividad baja en tu historial (1 registro a esa hora)"
+        slot_verdict = (
+            "Actividad baja en tu historial (1 registro a esa hora)"
+        )
     else:
         slot_verdict = f"Franja con movimiento registrado ({hour_hits} registros a esa hora)"
 
@@ -750,4 +762,3 @@ with tab3:
         f"- **Región ({target_reg}):** {reg_hits} registro(s) previo(s) en tu log.\n"
         f"- **Criterio ({target_crit}):** {crit_hits} registro(s) previo(s) en tu log."
     )
-
